@@ -113,7 +113,7 @@ func TestConvertRejects(t *testing.T) {
 		f     map[string]any
 		want  error
 	}{
-		{"status topic", "meshcore/SEA/" + obsKey + "/status", nil, ErrBadTopic},
+		{"other topic", "meshcore/SEA/" + obsKey + "/internal", nil, ErrBadTopic},
 		{"short key", "meshcore/SEA/ABCD/packets", nil, ErrBadTopic},
 		{"region with colon", "meshcore/X:Y/" + obsKey + "/packets", nil, ErrBadTopic},
 		{"region dot-dot", "meshcore/../" + obsKey + "/packets", nil, ErrBadTopic},
@@ -187,6 +187,9 @@ func convertFile(t *testing.T, path string) (rows, adverts, mismatches, skipped 
 			continue
 		case err != nil:
 			t.Fatalf("%s: %v (topic %s)", path, err, rec.Topic)
+		case res.Status != nil:
+			skipped++
+			continue
 		}
 		rows++
 		if res.Advert != nil {
@@ -249,7 +252,14 @@ func TestSchemaMatchesJSON(t *testing.T) {
 	if spec.SchemaVersion != SchemaVersion {
 		t.Errorf("schema.json version %d != SchemaVersion %d", spec.SchemaVersion, SchemaVersion)
 	}
-	for table, s := range map[string]*parquet.Schema{"receptions": parquet.SchemaOf(Reception{}), "adverts": parquet.SchemaOf(Advert{})} {
+	goTables := map[string]*parquet.Schema{
+		"receptions": parquet.SchemaOf(Reception{}), "adverts": parquet.SchemaOf(Advert{}),
+		"observer_status": parquet.SchemaOf(ObserverStatus{}),
+	}
+	if len(spec.Tables) != len(goTables) {
+		t.Errorf("schema.json has %d tables, Go writes %d", len(spec.Tables), len(goTables))
+	}
+	for table, s := range goTables {
 		var got, want []string
 		for _, f := range s.Fields() {
 			got = append(got, fmt.Sprintf("%s %s nullable=%v", f.Name(), typeName(f), f.Optional()))

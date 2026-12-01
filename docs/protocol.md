@@ -228,6 +228,46 @@ Quirks the ingester must handle:
   1 second are dropped". **UNVERIFIED** for meshcoretomqtt and the observer firmware: count
   `(hash, observer)` repeats in the capture. Either way, the schema handles both (`reception_id`).
 
+### Observer status (`/status`, checked 2026-12-01)
+
+Sources: meshcore-packet-capture `src/meshcore_packet_capture/packet_capture.py` @ `122d959`
+([repo](https://github.com/agessaman/meshcore-packet-capture)); meshcore_py 2.3.19 `reader.py`, `commands/device.py`;
+MeshCore `examples/companion_radio/MyMesh.cpp` (`CMD_GET_STATS` 56, `RESP_CODE_STATS` 24), `src/Dispatcher.{h,cpp}`,
+`src/helpers/radiolib/RadioLibWrappers.{h,cpp}` @ `75b04ef` ([repo](https://github.com/meshcore-dev/MeshCore));
+meshcoretomqtt `bridge/mqtt_publish.py`, `mqtt_manager.py`, `background.py` @ `9b4e022`; observer firmware
+[docs](https://observer.gessaman.com/docs.html) only.
+
+- **When:** packet-capture publishes `online` at startup and every `STATS_REFRESH_INTERVAL` (default 300 s), always
+  **retained**, so a (re)subscribe replays the last one (ingest dedups on `status_id`). meshcoretomqtt retains only
+  the on-connect message; its periodic ones (300 s) are not retained.
+- **Offline:** the LWT is only `{status, timestamp, origin, origin_id}` and its `timestamp` is when the bridge
+  **connected**, not when it dropped: ingest uses its receive time. If the broker keeps that LWT retained, every
+  re-subscribe replays it with the same `status_id` but a new receive time, possibly in another hour partition:
+  readers dedup `observer_status` on `status_id`. A clean shutdown sends full keys without `stats`.
+- **Top-level keys** (all three tools): `status, timestamp, origin, origin_id, model, firmware_version, radio,
+  client_version`, plus `stats` when available. Sentinels mean missing: `origin_id` `"DEVICE"`, `model` /
+  `firmware_version` `"unknown"`, `radio` `"unknown"` / `"0,0,0,0"`. No location field in any format; `origin` is the
+  node's free-text name and is **not stored** (privacy rules).
+- **`stats`** comes from three firmware replies (core, radio, packets), each of which can be missing on its own; old
+  firmware (companion protocol < v8) has none. A failed refresh republishes the **previous** stats with a new
+  timestamp (unchanged `uptime_secs` is the tell). All counters and airtime are totals **since boot** (reset on reboot).
+
+| key | meaning | notes |
+|---|---|---|
+| `battery_mv`, `uptime_secs`, `queue_len` | battery mV, seconds since boot, outbound queue length | uptime may wrap at ~49.7 days (32-bit millis): **UNVERIFIED** |
+| `errors` | **bitmask**, not a count: 1 event queue full, 2 CAD timeout, 4 start-RX timeout; sticky since boot | meshcoretomqtt calls it `debug_flags` |
+| `noise_floor` | dBm, mean of 64 idle RSSI samples, recalibrated every 2 s | **0 = not calibrated yet; −120 = clamp floor** (true value ≤ −120): neither is a measurement |
+| `last_rssi`, `last_snr` | dBm (integer), dB (0.25 dB steps) of the **last frame the radio received, decodable or not** | whether CRC-failed frames update it: **UNVERIFIED** (SX1262 datasheet §13.5.3); packet-capture only |
+| `tx_air_secs` | measured transmit airtime | |
+| `rx_air_secs` | **estimated** airtime of frames that parsed | not channel occupancy |
+| `recv`, `sent` | frames read / sent by the radio; `recv` includes unparseable frames | aliases `packets_received`, `packets_sent` |
+| `flood_rx`, `direct_rx`, `flood_tx`, `direct_tx` | parsed packets by route type | `recv − (flood_rx + direct_rx)` ≈ frames heard but not parsed |
+| `recv_errors` | radio read errors | explicit `null` on firmware older than v1.12.0 |
+
+meshcoretomqtt sends only `battery_mv, uptime_secs, queue_len, noise_floor, tx_air_secs, rx_air_secs, recv_errors,
+debug_flags`; the observer firmware adds `repeat`, `internal_heap` (docs). Some meshcoretomqtt quotes were read through
+a page summary, not the raw file: re-check against the source before relying on its exact key set.
+
 ---
 
 ## 6. Open items to verify (tracked)
@@ -240,4 +280,5 @@ Quirks the ingester must handle:
 | packet-capture `hash` == firmware `calculatePacketHash` (computed in Python there) | `hash_mismatches_in_original` on a capture | when a capture exists |
 | ~~Room servers forward floods?~~ **Resolved 2026-11-08:** not by default (see §2) | `examples/simple_room_server` | done |
 | ~~US default radio preset~~ **Resolved 2026-11-08:** 910.525 MHz, BW 62.5 kHz, SF7, CR5 (official preset API `api.meshcore.nz/api/v1/config`, `docs/faq.md` §2.3; Puget Mesh uses the same). The **build** default is EU (869.618 MHz, SF8, `platformio.ini`): US radios get the preset from the app/flasher, so never infer frequency from firmware. TX 22 dBm on Heltec V3 / RAK4631 (`variants/*/platformio.ini`), boosted RX gain on. SX1262 demod SNR floor SF7 -7.5 dB ... SF12 -20 dB (datasheet Rev 1.2 Table 6-1); NF about 6-6.5 dB, derived from Table 3-8 sensitivity (not stated). Antenna gain and cable loss are not in firmware: **UNVERIFIED** per site. | preset API, faq.md, SX1262 datasheet | done |
+| `/status`: do CRC-failed frames update `last_rssi`/`last_snr`; does `uptime_secs` wrap at ~49.7 days; observer firmware stats keys and LWT; meshcoretomqtt clean-shutdown message | SX1262 datasheet §13.5.3; `getMillis`; `agessaman/MeshCore@observer-firmware`; meshcoretomqtt `bridge/runner.py` | before relying on those fields |
 | Transport code semantics | `examples/*` `allowPacketForward` | only if needed |

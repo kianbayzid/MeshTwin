@@ -283,3 +283,32 @@ func TestReceiverNoSendAfterClose(t *testing.T) {
 		t.Errorf("%d panics in 200 trials, want 0", n)
 	}
 }
+
+func TestWithStatusTopics(t *testing.T) {
+	tests := []struct {
+		in, want []string
+	}{
+		{[]string{"meshcore/SEA/+/packets"}, []string{"meshcore/SEA/+/packets", "meshcore/SEA/+/status"}},
+		{[]string{"meshcore/SEA/+/packets", "meshcore/PDX/+/packets"},
+			[]string{"meshcore/SEA/+/packets", "meshcore/PDX/+/packets", "meshcore/SEA/+/status", "meshcore/PDX/+/status"}},
+		{[]string{"meshcore/SEA/#"}, []string{"meshcore/SEA/#"}}, // already covers status
+		{[]string{"meshcore/SEA/+/packets", "meshcore/SEA/+/status"}, []string{"meshcore/SEA/+/packets", "meshcore/SEA/+/status"}},
+		{[]string{"meshcore/SEA/+/packetsx"}, []string{"meshcore/SEA/+/packetsx"}},
+	}
+	for _, tc := range tests {
+		got := WithStatusTopics(tc.in)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("WithStatusTopics(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+	// Status messages share the rate limit and size cap: they pass the same receive path.
+	c := &counter{dropped: map[string]int{}}
+	rc := newReceiver(MQTTConfig{Topics: WithStatusTopics([]string{"meshcore/SEA/+/packets"}), MaxPerSec: 1}, c.emit, Hooks{Dropped: c.drop})
+	rc.receive(context.Background(), "meshcore/SEA/obs/status", []byte("{}"))
+	rc.receive(context.Background(), "meshcore/SEA/obs/status", []byte("{}"))
+	rc.receive(context.Background(), "meshcore/SEA/obs/status", []byte("{}"))
+	rc.receive(context.Background(), "meshcore/PDX/obs/status", []byte("{}"))
+	if c.emitted != 2 || c.dropped["rate_limited"] != 1 || c.dropped["topic_mismatch"] != 1 {
+		t.Errorf("emitted %d, dropped %v; want 2 emitted, 1 rate_limited, 1 topic_mismatch", c.emitted, c.dropped)
+	}
+}

@@ -16,7 +16,7 @@ import (
 var (
 	messages = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "meshtwin_ingest_messages_total",
-		Help: "Messages received, by result: ok, duplicate, not_packet, bad_topic, decode_error, rate_limited, oversize, topic_mismatch, shutdown.",
+		Help: "Messages received, by result: ok, duplicate, not_packet, bad_topic, decode_error, status, status_duplicate, bad_status, rate_limited, oversize, topic_mismatch, shutdown.",
 	}, []string{"result"})
 	payloadTypes = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "meshtwin_ingest_packets_by_type_total",
@@ -42,7 +42,66 @@ var (
 	mqttConnected = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "meshtwin_ingest_mqtt_connected", Help: "1 while subscribed to the broker.",
 	})
+	originMismatches = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "meshtwin_ingest_status_origin_mismatch_total",
+		Help: "Status messages whose origin_id differs from the topic key (row kept under the topic key).",
+	})
 )
+
+// Observer device telemetry from status messages, last value per observer.
+// Labels: observer = first 8 hex of the key (bounded, readable), region. The
+// counters are device totals that reset on reboot, so they are gauges here:
+// use resets()/changes() or deltas, not rate(). Gauges for an observer that
+// goes quiet keep their last value; check meshtwin_observer_last_status_timestamp_seconds.
+func observerGauge(name, help string) *prometheus.GaugeVec {
+	return promauto.NewGaugeVec(prometheus.GaugeOpts{Name: "meshtwin_observer_" + name, Help: help}, []string{"observer", "region"})
+}
+
+var (
+	obsLastStatus = observerGauge("last_status_timestamp_seconds", "rx_time of the last status message (Unix seconds).")
+	obsOnline     = observerGauge("online", "1 if the last status said online, else 0.")
+	obsNoise      = observerGauge("noise_floor_dbm", "Radio noise floor reported by the observer.")
+	obsBattery    = observerGauge("battery_millivolts", "Battery voltage reported by the observer.")
+	obsRSSI       = observerGauge("last_rssi_dbm", "RSSI of the last packet the observer received.")
+	obsSNR        = observerGauge("last_snr_db", "SNR of the last packet the observer received.")
+	obsUptime     = observerGauge("uptime_seconds", "Observer uptime.")
+	obsTxAir      = observerGauge("tx_air_seconds", "Device total transmit airtime (resets on reboot).")
+	obsRxAir      = observerGauge("rx_air_seconds", "Device total receive airtime (resets on reboot).")
+	obsRecv       = observerGauge("recv_packets", "Device total packets received (resets on reboot).")
+	obsSent       = observerGauge("sent_packets", "Device total packets sent (resets on reboot).")
+	obsRecvErrors = observerGauge("recv_errors", "Device total receive errors (resets on reboot).")
+	obsErrorFlags = observerGauge("error_flags", "Error bitmask, sticky since boot: 1 event queue full, 2 CAD timeout, 4 startRX timeout.")
+)
+
+// observeStatus sets the per-observer gauges; a field the message lacks
+// leaves its gauge untouched.
+func observeStatus(s ingest.ObserverStatus) {
+	l := prometheus.Labels{"observer": s.ObserverID[:8], "region": s.Region}
+	set := func(g *prometheus.GaugeVec, v float64) { g.With(l).Set(v) }
+	set(obsLastStatus, float64(s.RxTime.UnixMilli())/1000)
+	set(obsOnline, map[bool]float64{true: 1}[s.Status == "online"])
+	// Noise floor 0 means "not calibrated yet": skip it rather than plot a perfect
+	// receiver. -120 is the firmware's clamp floor (true value may be lower); exported as-is.
+	if s.NoiseFloorDBm != nil && *s.NoiseFloorDBm != 0 {
+		setOpt(obsNoise, l, s.NoiseFloorDBm)
+	}
+	setOpt(obsBattery, l, s.BatteryMV)
+	setOpt(obsRSSI, l, s.LastRSSIDBm)
+	setOpt(obsSNR, l, s.LastSNRDB)
+	setOpt(obsUptime, l, s.UptimeS)
+	setOpt(obsTxAir, l, s.TxAirS)
+	setOpt(obsRxAir, l, s.RxAirS)
+	setOpt(obsRecv, l, s.Recv)
+	setOpt(obsSent, l, s.Sent)
+	setOpt(obsRecvErrors, l, s.RecvErrors)
+	setOpt(obsErrorFlags, l, s.ErrorFlags)
+}
+
+func setOpt[T int16 | int32 | int64 | float32](g *prometheus.GaugeVec, l prometheus.Labels, v *T) {
+	if v != nil {
+		g.With(l).Set(float64(*v))
+	}
+}
 
 // storageUpFunc reports object storage health: the spool's last upload
 // result, or without a spool the last flush (the only time storage is called).

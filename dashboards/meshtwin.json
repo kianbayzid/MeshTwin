@@ -6,7 +6,7 @@
   ],
   "timezone": "utc",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "editable": false,
   "refresh": "30s",
   "time": {
@@ -30,7 +30,7 @@
       "type": "timeseries",
       "id": 2,
       "title": "Messages / s by result",
-      "description": "ok = stored; everything else was dropped or skipped.",
+      "description": "ok = packet stored, status = observer status stored; everything else was dropped or skipped.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -87,7 +87,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (result) (rate(meshtwin_ingest_messages_total{result=~\"rate_limited|oversize|decode_error|bad_topic|shutdown\"}[5m]))",
+          "expr": "sum by (result) (rate(meshtwin_ingest_messages_total{result=~\"rate_limited|oversize|decode_error|bad_topic|bad_status|shutdown\"}[5m]))",
           "legendFormat": "{{result}}"
         }
       ]
@@ -663,6 +663,517 @@
           "options": {
             "excludeByName": {
               "Time": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "id": 21,
+      "title": "Observer health",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 22,
+      "title": "Noise floor",
+      "description": "From /status every ~5 min. -120 dBm (red line) is the firmware clamp: it means <= -120, not a measurement. 0 (not calibrated) is never exported.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dBm",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": -120
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "meshtwin_observer_noise_floor_dbm",
+          "legendFormat": "{{region}} {{observer}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "id": 23,
+      "title": "Battery",
+      "description": "Battery voltage reported in /status.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 52,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mvolt"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "meshtwin_observer_battery_millivolts",
+          "legendFormat": "{{region}} {{observer}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "id": 24,
+      "title": "Last RSSI / SNR",
+      "description": "Of the last packet each observer received. SNR on the right axis.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 52,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dBm"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dB"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "meshtwin_observer_last_rssi_dbm",
+          "legendFormat": "RSSI {{region}} {{observer}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "meshtwin_observer_last_snr_db",
+          "legendFormat": "SNR {{region}} {{observer}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "id": 25,
+      "title": "Uptime",
+      "description": "A drop to near zero is a reboot (device totals reset too; not an alert).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "meshtwin_observer_uptime_seconds",
+          "legendFormat": "{{region}} {{observer}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "id": 26,
+      "title": "Airtime per hour",
+      "description": "increase() of device tx/rx airtime totals over 1 h; handles the reset on reboot.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 60,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "increase(meshtwin_observer_tx_air_seconds[1h])",
+          "legendFormat": "tx {{region}} {{observer}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "increase(meshtwin_observer_rx_air_seconds[1h])",
+          "legendFormat": "rx {{region}} {{observer}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "id": 27,
+      "title": "Radio packets per hour",
+      "description": "Device counters over 1 h: received, sent, receive errors (radio-level). Ingest parse failures are in Messages / s.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 60,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "increase(meshtwin_observer_recv_packets[1h])",
+          "legendFormat": "recv {{region}} {{observer}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "increase(meshtwin_observer_sent_packets[1h])",
+          "legendFormat": "sent {{region}} {{observer}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "increase(meshtwin_observer_recv_errors[1h])",
+          "legendFormat": "recv errors {{region}} {{observer}}"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "id": 28,
+      "title": "Error flags",
+      "description": "Sticky since boot: 1 event queue full, 2 CAD timeout, 4 start-RX timeout. Cleared by a reboot.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 68,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "none",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "event queue full",
+                  "color": "red",
+                  "index": 1
+                },
+                "2": {
+                  "text": "CAD timeout",
+                  "color": "red",
+                  "index": 2
+                },
+                "3": {
+                  "text": "event queue full, CAD timeout",
+                  "color": "red",
+                  "index": 3
+                },
+                "4": {
+                  "text": "start-RX timeout",
+                  "color": "red",
+                  "index": 4
+                },
+                "5": {
+                  "text": "event queue full, start-RX timeout",
+                  "color": "red",
+                  "index": 5
+                },
+                "6": {
+                  "text": "CAD timeout, start-RX timeout",
+                  "color": "red",
+                  "index": 6
+                },
+                "7": {
+                  "text": "event queue full, CAD timeout, start-RX timeout",
+                  "color": "red",
+                  "index": 7
+                }
+              }
+            }
+          ],
+          "custom": {
+            "cellOptions": {
+              "type": "color-text"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (region, observer) (meshtwin_observer_error_flags)",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "id": 29,
+      "title": "Online / since last status",
+      "description": "online = what the last status said. Since = now minus the ingester's receive time of the last status; reports come every ~5 min, alert at 15 min (MeshTwinObserverStale). Other gauges keep their last value while an observer is quiet.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 68,
+        "w": 16,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "online"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "offline",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "online",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "since last status"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 900
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (region, observer) (meshtwin_observer_online)",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - max by (region, observer) (meshtwin_observer_last_status_timestamp_seconds)",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "online",
+              "Value #B": "since last status"
             }
           }
         }

@@ -1,4 +1,4 @@
-# Parquet schema v2
+# Parquet schema v3
 
 `schema.json` is the machine-readable source of truth. The Go writer (Phase 2) and the Python
 reader (Phase 3) each have a test that fails if they drift from it. This file explains *why*
@@ -45,6 +45,40 @@ coordinates to the ~1 km grid, and a test enforces that.
 One row per reception rather than per advert keeps the ingester stateless. Analytics takes the
 latest advert per `pubkey`.
 
+## `observer_status`: one row per observer status message (added in v3)
+
+Observers (meshcore-packet-capture, meshcoretomqtt) publish `meshcore/{IATA}/{KEY}/status` with device
+health. The ingester derives the `/status` filter from each `.../packets` filter, so `MQTT_TOPIC` is
+unchanged. Status is published **retained**: every (re)subscribe replays the last message.
+
+| column | why |
+|---|---|
+| `schema_version`, `observer_id`, `region`, `data_source` | as in `receptions`; observer and region come from the **topic**. A different JSON `origin_id` is counted (`meshtwin_ingest_status_origin_mismatch_total`) and not stored; `DEVICE` is a sentinel, not a mismatch. |
+| `status_id` | per-row dedup key, `SHA-256(observer_id ‖ payload timestamp ‖ raw payload)[:16]` like `reception_id`. The retained replay on every reconnect yields the same id, so it is idempotent; it is not dropped, because the first retained message after a restart may be new. |
+| `rx_time` | message `timestamp` if it has a UTC offset, else receive time (same rule as `receptions`). **Except `offline`:** the LWT's timestamp is when the bridge *connected*, so offline rows use the receive time. |
+| `status` | `online` / `offline` as sent. Required: a message without it is dropped as malformed. |
+| `model`, `firmware_version` | explain behaviour differences between observers (e.g. a firmware with a known RX bug). Null if absent or `unknown`. |
+| `radio` | `freq,bw,sf,cr` string as sent, not parsed: an observer on other radio settings hears nothing of the mesh, which this makes visible. Null if absent, `unknown` or `0,0,0,0`. |
+| `client_version` | bridge tool and version as sent (e.g. `meshcore-packet-capture/dev-122d959`), so mixed tools are distinguishable. Not sensitive. |
+| `battery_mv` | int32: mV, may exceed int16 on 12 V+ packs |
+| `uptime_s` | int64 seconds; a drop between rows means a reboot |
+| `noise_floor_dbm`, `last_rssi_dbm` | int16 dBm. Noise floor is the receiver's sensitivity limit: a noisy site hears less, which the coverage model must not mistake for missing nodes. Stored raw: **0 = not calibrated yet** (treat as unknown), **-120 = the firmware's clamp floor** (censored: true value may be lower). |
+| `last_snr_db` | float32 dB, 0.25 dB steps |
+| `tx_air_s`, `rx_air_s` | int64 seconds of airtime since boot: duty cycle and channel load. `rx_air_s` is estimated, from parsed frames only. |
+| `recv`, `sent`, `flood_rx`, `flood_tx`, `direct_rx`, `direct_tx`, `recv_errors` | int64 device totals since boot; reset on reboot, so analytics takes deltas between consecutive rows of the same uptime run. `recv` counts every frame including unparseable ones; `flood_rx + direct_rx` count parsed frames only. `recv`/`sent` fall back to the aliases `packets_received`/`packets_sent`. |
+| `queue_len` | int32 outbound queue length at report time |
+| `error_flags` | int32 holding a uint16 **bitmask**, not a count, sticky since boot: 1 event queue full, 2 CAD timeout, 4 startRX timeout. From `stats.errors` (meshcoretomqtt: `debug_flags`). |
+
+Every stats column is nullable: `stats` can be missing entirely (LWT, clean-shutdown offline), each
+group (core, radio, packets) independently, and `recv_errors` can be an explicit JSON null on older
+firmware. A fractional or out-of-range number becomes null; a non-number drops the message. Stats can
+be stale (cached, re-sent with a new timestamp; an unchanged `uptime_s` is the tell): stored as-is.
+Unknown extra keys (`repeat`, `internal_heap`) are ignored.
+
+**Privacy:** the node's name (`origin`) and any location keys are **not stored** (observers are often
+companions: personal devices). No known status format carries a location, but the decoder only
+declares the kept fields, so anything else never reaches a row; a test enforces it.
+
 ## Types and encoding notes
 - Row groups: target ~128 MB uncompressed or one hour, whichever comes first (tuned in Phase 2, with
   numbers in benchmarks.md).
@@ -58,3 +92,7 @@ v1 files do not have the column at all, so readers must handle both: read with
 `union_by_name` (DuckDB `read_parquet(..., union_by_name = true)`), which yields null for v1 rows,
 and report those rows as `unknown`. v1 files are not rewritten; `testdata/parquet` stays v1 as the
 backward-compatibility case.
+
+**v2 → v3** (additive): new table `observer_status`. `receptions` and `adverts` are unchanged apart
+from `schema_version` = 3 in new rows. Readers that list tables must tolerate the table being
+absent (older buckets, synthetic runs, captures recorded before status was subscribed).

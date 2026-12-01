@@ -294,9 +294,17 @@ func handle(w *ingest.Writer, r replay.Record) {
 	case errors.Is(err, ingest.ErrBadTopic):
 		messages.WithLabelValues("bad_topic").Inc()
 		return
+	case errors.Is(err, ingest.ErrBadStatus):
+		messages.WithLabelValues("bad_status").Inc()
+		slog.Debug("bad status message", "topic", r.Topic, "err", err)
+		return
 	case err != nil:
 		messages.WithLabelValues("decode_error").Inc()
 		slog.Debug("decode error", "topic", r.Topic, "err", err)
+		return
+	}
+	if res.Status != nil {
+		handleStatus(w, res)
 		return
 	}
 	if res.HashMismatch {
@@ -320,7 +328,7 @@ func pickSource(c config) (sourceFunc, error) {
 		if err != nil {
 			return nil, fmt.Errorf("-mqtt-topic: %w", err)
 		}
-		c.MQTT.Topics = topics
+		c.MQTT.Topics = source.WithStatusTopics(topics)
 		return func(ctx context.Context, emit func(replay.Record) error, up *atomic.Bool) error {
 			return source.RunMQTT(ctx, c.MQTT, emit, source.Hooks{
 				Connected: func(b bool) { up.Store(b); mqttConnected.Set(map[bool]float64{true: 1}[b]) },
@@ -357,4 +365,19 @@ func pickSource(c config) (sourceFunc, error) {
 		}, nil
 	}
 	return nil, fmt.Errorf("unknown -mode %q (want live, replay or synthetic)", c.Mode)
+}
+
+// handleStatus buffers an observer status row and updates its gauges. It is
+// counted under its own results so status traffic never inflates packet counts.
+func handleStatus(w *ingest.Writer, res ingest.Result) {
+	if res.OriginMismatch {
+		originMismatches.Inc()
+	}
+	if !w.Add(res) {
+		messages.WithLabelValues("status_duplicate").Inc()
+		return
+	}
+	messages.WithLabelValues("status").Inc()
+	observeStatus(*res.Status)
+	buffered.Set(float64(w.Buffered()))
 }

@@ -20,7 +20,7 @@ import (
 )
 
 // SchemaVersion is written into every row. Bump it with schema/schema.json.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // Reception is one row of the receptions table. Field order and tags must
 // match schema/schema.json; TestSchemaMatchesJSON enforces it.
@@ -65,25 +65,31 @@ type Advert struct {
 
 // Outcome classifies a message that produced no rows.
 var (
-	ErrNotPacket = errors.New("not an rx packet message") // status, tx, other topics: expected, not an error
-	ErrBadTopic  = errors.New("topic is not meshcore/{IATA}/{KEY}/packets")
+	ErrNotPacket = errors.New("not an rx packet message") // tx, other message types: expected, not an error
+	ErrBadTopic  = errors.New("topic is not meshcore/{IATA}/{KEY}/packets or /status")
 	ErrBadJSON   = errors.New("malformed message JSON")
 	ErrDecode    = errors.New("packet does not decode")
 )
 
-// Result is what one message turns into.
+// Result is what one message turns into: a reception (packets topic) or,
+// when Status is non-nil, an observer status row (status topic) and nothing else.
 type Result struct {
-	Reception    Reception
-	Advert       *Advert // non-nil for ADVERT packets with a parseable payload
-	HashMismatch bool    // observer's "hash" field disagrees with ours (tracks an UNVERIFIED claim)
+	Reception      Reception
+	Advert         *Advert         // non-nil for ADVERT packets with a parseable payload
+	HashMismatch   bool            // observer's "hash" field disagrees with ours (tracks an UNVERIFIED claim)
+	Status         *ObserverStatus // non-nil for status messages
+	OriginMismatch bool            // status origin_id differs from the topic key (the topic wins)
 }
 
 // Convert turns one MQTT message into rows. The packet bytes in "raw" are
 // the source of truth; the JSON's redundant fields are ignored.
 func Convert(rec replay.Record) (Result, error) {
-	region, observerID, ok := parseTopic(rec.Topic)
+	region, observerID, kind, ok := parseTopic(rec.Topic)
 	if !ok {
 		return Result{}, ErrBadTopic
+	}
+	if kind == "status" {
+		return convertStatus(region, observerID, rec.Payload, rec.RecvTime)
 	}
 	var msg observer.Message
 	if err := json.Unmarshal(rec.Payload, &msg); err != nil {
@@ -158,22 +164,22 @@ func advertRow(r Reception, a meshcore.Advert) *Advert {
 	return row
 }
 
-// parseTopic splits meshcore/{IATA}/{KEY}/packets. The topic, not the JSON
-// origin_id, identifies the observer: brokers like LetsMesh enforce that the
-// topic key matches the authenticated publisher.
-func parseTopic(topic string) (region, observerID string, ok bool) {
+// parseTopic splits meshcore/{IATA}/{KEY}/{packets|status}. The topic, not
+// the JSON origin_id, identifies the observer: brokers like LetsMesh enforce
+// that the topic key matches the authenticated publisher.
+func parseTopic(topic string) (region, observerID, kind string, ok bool) {
 	parts := strings.Split(topic, "/")
-	if len(parts) != 4 || parts[0] != "meshcore" || parts[3] != "packets" {
-		return "", "", false
+	if len(parts) != 4 || parts[0] != "meshcore" || (parts[3] != "packets" && parts[3] != "status") {
+		return "", "", "", false
 	}
 	key := strings.ToUpper(parts[2])
 	if !validRegion(parts[1]) || len(key) != 2*meshcore.PubKeySize {
-		return "", "", false
+		return "", "", "", false
 	}
 	if _, err := hex.DecodeString(key); err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
-	return strings.ToUpper(parts[1]), key, true
+	return strings.ToUpper(parts[1]), key, parts[3], true
 }
 
 // validRegion accepts 2-8 ASCII letters or digits (IATA codes, or LetsMesh's

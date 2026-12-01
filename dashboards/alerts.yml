@@ -81,3 +81,24 @@ groups:
         annotations:
           summary: "Oldest spooled file is {{ $value | humanizeDuration }} old"
           description: "Data older than 1 h is not in S3 yet, so analytics runs miss it. Check S3 and the drain rate (DRAIN_RATE_BYTES)."
+
+  # Observer telemetry from /status MQTT messages (every ~5 min). The gauges
+  # keep their last value when an observer goes quiet, so staleness comes from
+  # the timestamp (the ingester's receive time, no device clock skew).
+  # Reboots (uptime/totals reset) are expected and not alerted.
+  - name: meshtwin-observers
+    rules:
+      - alert: MeshTwinObserverStale
+        expr: (time() - max by (region, observer) (meshtwin_observer_last_status_timestamp_seconds)) > 15 * 60
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.region }} observer {{ $labels.observer }}: no status for {{ $value | humanizeDuration }}"
+          description: "3 missed 5-min status reports. The observer, its uplink or the broker is down; its other gauges are frozen at the last value."
+
+      - alert: MeshTwinObserverOffline
+        expr: max by (region, observer) (meshtwin_observer_online) == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.region }} observer {{ $labels.observer }} reports offline"
+          description: "Its last status message said not online. Check the observer device and its MQTT uplink."

@@ -52,13 +52,20 @@ type Writer struct {
 
 	receptions map[partKey]*buffer[Reception]
 	adverts    map[partKey]*buffer[Advert]
+	statuses   map[partKey]*buffer[ObserverStatus]
 }
 
 // Add buffers the rows from one converted message. Returns false if the
-// reception was a duplicate already buffered.
+// reception (or status message) was a duplicate already buffered.
 func (w *Writer) Add(res Result) bool {
 	if w.receptions == nil {
 		w.receptions, w.adverts = map[partKey]*buffer[Reception]{}, map[partKey]*buffer[Advert]{}
+		w.statuses = map[partKey]*buffer[ObserverStatus]{}
+	}
+	if res.Status != nil {
+		s := *res.Status
+		s.DataSource = w.DataSource
+		return add(w.statuses, s, w.Now())
 	}
 	res.Reception.DataSource = w.DataSource
 	if !add(w.receptions, res.Reception, w.Now()) {
@@ -94,17 +101,22 @@ func regionOf(r row) string {
 		return v.Region
 	case Advert:
 		return v.Region
+	case ObserverStatus:
+		return v.Region
 	}
 	return "UNKNOWN"
 }
 
-// Buffered is the number of rows not yet written (both tables).
+// Buffered is the number of rows not yet written (all tables).
 func (w *Writer) Buffered() int {
 	n := 0
 	for _, b := range w.receptions {
 		n += len(b.rows)
 	}
 	for _, b := range w.adverts {
+		n += len(b.rows)
+	}
+	for _, b := range w.statuses {
 		n += len(b.rows)
 	}
 	return n
@@ -123,6 +135,7 @@ func (w *Writer) Flush(ctx context.Context, force bool) (FlushStats, error) {
 	err := errors.Join(
 		flushTable(ctx, w, "receptions", w.receptions, force, &st),
 		flushTable(ctx, w, "adverts", w.adverts, force, &st),
+		flushTable(ctx, w, "observer_status", w.statuses, force, &st),
 	)
 	return st, err
 }

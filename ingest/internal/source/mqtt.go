@@ -249,6 +249,19 @@ func ParseTopics(s string) ([]string, error) {
 	return out, nil
 }
 
+// WithStatusTopics adds, for each ".../packets" filter, the matching
+// ".../status" filter, so observer status messages come from the same regions
+// without a second setting. Other filters (e.g. ".../#") already cover status.
+func WithStatusTopics(filters []string) []string {
+	out := slices.Clone(filters)
+	for _, f := range filters {
+		if base, ok := strings.CutSuffix(f, "/packets"); ok && !slices.Contains(out, base+"/status") {
+			out = append(out, base+"/status")
+		}
+	}
+	return out
+}
+
 // topicMatches applies MQTT filter rules: "+" matches one level, a trailing
 // "#" matches the rest (including none), and a filter starting with a
 // wildcard does not match "$" topics like $SYS.
