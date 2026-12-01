@@ -244,6 +244,16 @@ meshcoretomqtt `bridge/mqtt_publish.py`, `mqtt_manager.py`, `background.py` @ `9
   **connected**, not when it dropped: ingest uses its receive time. If the broker keeps that LWT retained, every
   re-subscribe replays it with the same `status_id` but a new receive time, possibly in another hour partition:
   readers dedup `observer_status` on `status_id`. A clean shutdown sends full keys without `stats`.
+- **Seen on our own hardware (2026-12-01, packet-capture `122d959`, USB companion, Windows):**
+  - **One Ctrl+C publishes `offline` twice**, about 27 ms apart, with different timestamps and so different
+    `status_id`s. The cause is in the source: the SIGINT handler (`packet_capture.py:4364`) sets the shutdown event,
+    the capture loop's `finally` calls `stop()` (`:3947`), and `main()` calls `capture.stop()` again (`:4416`).
+    `stop()` publishes `offline` whenever `mqtt_connected` is true (`:3956`) and only disconnects MQTT at the end.
+    The disconnect is clean, so the broker's LWT does **not** fire. Readers count outages as online→offline
+    transitions per observer, never as `offline` rows.
+  - **Unplugging the radio while the bridge keeps running publishes nothing.** No `offline`, and the periodic
+    `online` messages just stop. That case is "stale" (alert `MeshTwinObserverStale`, no status for 15 min), not
+    "offline". A battery-powered board doesn't reboot when unplugged, so `uptime_secs` keeps counting.
 - **Top-level keys** (all three tools): `status, timestamp, origin, origin_id, model, firmware_version, radio,
   client_version`, plus `stats` when available. Sentinels mean missing: `origin_id` `"DEVICE"`, `model` /
   `firmware_version` `"unknown"`, `radio` `"unknown"` / `"0,0,0,0"`. No location field in any format; `origin` is the

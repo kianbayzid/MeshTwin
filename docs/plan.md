@@ -122,7 +122,31 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
    - Live vs synthetic, backend half: done (2026-11-25, verifier PASS). Parquet schema v2 adds `data_source`
      (live | replay | synthetic, from the ingester's mode) to both tables; analytics reads v1 + v2 together (v1 rows
      = `unknown`) and topology meta carries `data_sources` counts (`docs/api-contract.md`). `testdata/parquet` stays
-     v1 (the compatibility case) until regenerated. UI half next on `Frontend`.
+     v1 (the compatibility case) until regenerated. UI half on `Frontend` (c0f8b72): the status strip shows "Data:
+     Live / Replay / Synthetic / Mixed · N% live / Unknown (pre-v2 data)", from a pure `provenance()` with 9 script
+     cases. **Verifier and e2e still to run.**
+   - Live feed: pipeline works end to end (2026-12-01). USB radio (Orlando, `MCO`, stock US preset) →
+     packet-capture → cluster broker → ingester. No MeshCore packet heard yet in 15+ min: needs another node in
+     range (second board, repeater, or a better antenna spot). The radio can't capture its own adverts.
+   - **Observer telemetry, Phase A: done (2026-12-01, verifier PASS).** Schema v3 adds table `observer_status`
+     (27 columns from `/status`: battery, uptime, noise floor, last RSSI/SNR, airtime, packet counters, error
+     bitmask; never `origin`). Ingester subscribes to `/status` next to `/packets`, writes Parquet and exports
+     `meshtwin_observer_*` gauges; Grafana "Observer health" row; alerts `MeshTwinObserverStale` (15 min) and
+     `MeshTwinObserverOffline` (10 min). Checked live on the user's radio, including an unplug test.
+     - Decisions: `status_id` = SHA-256(observer ‖ payload timestamp ‖ raw)[:16], so retained replays dedup but two
+       real messages never merge. `offline` rows use the receive time (the LWT carries connect time). Sentinels
+       (noise floor 0 and −120, `"unknown"`) become null, not numbers. Gauges carry observer + region only (bounded
+       labels); noise floor 0 is not exported.
+     - Trade-offs: one Parquet file per flush with ~1 status row (≈8 KB per 5 min per observer, 288 files/day);
+       fine for a few observers, needs compaction beyond that. Outages are counted on read as online→offline
+       transitions, because the bridge sends two `offline`s per Ctrl+C (`docs/protocol.md` §5).
+     - Also fixed: Grafana 13 showed no data because its plugin preinstall unregisters bundled datasources on a
+       read-only root fs (`GF_PLUGINS_PREINSTALL_DISABLED=true`; `make smoke` now checks the datasource health).
+     - Follow-ups: deploying with `regions={MCO}` only leaves the MCO analytics jobs failing (`NoReceptionsError`,
+       3 retries per run) and the SEA `MeshTwinSummaryStale` alerts firing; an empty region should skip cleanly.
+       A real reboot (reset button) is not yet tested.
+   - **Observer telemetry, Phase B (next):** measured noise floor into the coverage model (−120 as censored, "at or
+     below"), observer health in the console, channel-busy reading. Changes the API contract.
 3. **City lookup.** Search a city in the console → its region code from a bundled airport list (no outside calls from
    the browser) → whether a feed carries that region → collection starts in the cluster (not from a public API button:
    the API stays read-only) → terrain fetched for the area → map once enough has been heard (hours, not instantly:

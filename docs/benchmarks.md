@@ -274,3 +274,21 @@ Caveat: the synthetic generator ignores terrain, so the GLO-30 improvement is no
 - `coverage.json`: 7,933 bytes compact.
 - On this fixture every cell is in range and above the −7.5 dB floor (99.3% at ≥ floor + 10 dB): the synthetic network
   is dense and the model optimistic, so the SEA demo shows no coverage gaps. SNR min / median / max: −4.0 / 29.0 / 90.5 dB.
+
+## Live feed + observer telemetry, Phase A (2026-12-01)
+
+User's USB MeshCore radio (Orlando, `MCO`) → meshcore-packet-capture on the Windows PC → k3d broker → ingester.
+
+| measure | value |
+|---|---|
+| status cadence | 300 s (packet-capture default), seen as uptime +300 between rows |
+| rows written | 30 status rows, 30 distinct `status_id` (no duplicates stored) |
+| Parquet per flush | 1 row, ≈7.9 KB per file (≈2.3 MB and 288 files per observer per day) |
+| unplug test | `offline` at 23:32:13 UTC, `online` again at 23:34:58; `observer_online` = 0 for ~3 min, below the 10 min alert |
+| offline messages per Ctrl+C | 2, 27 ms apart (bridge calls `stop()` twice, `docs/protocol.md` §5) |
+| sample readings | battery ≈4.19 V, noise floor −120 dBm (clamp: true value ≤ −120), last RSSI −83 dBm, SNR −3.5 dB |
+| MeshCore packets heard | 0 in 15+ min (no other node in range yet) |
+
+- The −120 noise floor is the firmware's clamp, so it's a bound, not a measurement: Phase B treats it as censored.
+- Multi-region and the live/synthetic label have no numbers: functional changes, verified by tests. `make smoke` with
+  several regions has not been run.

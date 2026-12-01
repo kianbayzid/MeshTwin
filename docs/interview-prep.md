@@ -1,6 +1,6 @@
 # Interview prep
 
-Every question from the eight phases, then the design choices written as questions. Answers are short enough
+Every question from the eight phases and the live-feed work, then the design choices written as questions. Answers are short enough
 to say out loud. Numbers come from `benchmarks.md`.
 
 ## Part 1: Phase questions
@@ -110,6 +110,36 @@ rebuild when fixes ship.
 **24. govulncheck said x/net was safe and Trivy said it wasn't. Who was right?**
 Both. govulncheck checks whether our code calls the vulnerable function; Trivy checks the version. I bumped it anyway, since
 it cost one line.
+
+### Live feed: several regions, data provenance, observer telemetry
+**25. How does one deployment cover several cities?**
+Helm takes a list of region codes. One ingester subscribes to every region's MQTT topic, and each region gets its own
+four CronJobs, labelled by region. The chart refuses an empty list, a bad code or a duplicate, because a duplicate would
+crash-loop the ingester on start. The cost is linear: N regions means N times the job load at each schedule slot.
+
+**26. How does the console know whether it's showing real or fake data?**
+Every row carries `data_source` (live, replay or synthetic), set by the ingester's mode, not by the data. Analytics counts
+rows per source and the status strip says Live, Synthetic or "Mixed · N% live". Old files without the column read as
+"unknown" instead of being guessed. A demo that silently shows synthetic data as real would be the worst failure here.
+
+**27. You added a column to Parquet files that already exist. How did old readers cope?**
+The schema version went up and readers use DuckDB's `union_by_name`, so v1 and v2 files read together and the missing
+column comes back null, which becomes "unknown". Nothing was rewritten. A test reads both versions in one query.
+
+**28. What does observer telemetry tell you that packets don't?**
+Whether the receiver itself is healthy: battery, uptime, noise floor, error flags and packet counters, every five
+minutes. With no packets you can't tell "quiet mesh" from "dead radio". With telemetry you can, and the noise floor is
+a measured input for the coverage model instead of an assumed one.
+
+**29. The radio reports a noise floor of −120 dBm. Do you use it?**
+Not as a number. −120 is the firmware's clamp, so the true value is −120 or lower, and 0 means not calibrated yet. Both
+are stored as null, and the model will treat −120 as a censored "at or below" value. Taking it literally would bias
+every link budget.
+
+**30. Your unplug test produced two offline events for one shutdown. Bug in your code?**
+No, in the bridge: one Ctrl+C runs its shutdown routine twice and each publishes "offline". I found it in the source,
+not by guessing. Both messages are real, so the ingester stores both, and outages are counted as online-to-offline
+transitions. Unplugging the radio sends nothing at all, which is why there's a separate "stale" alert.
 
 ## Part 2: Design choices as questions
 
