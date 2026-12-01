@@ -1,5 +1,5 @@
 import type { IngestStatus, Meta } from '../api/types';
-import { ago, bytes, duration } from '../format';
+import { ago, bytes, duration, provenance } from '../format';
 
 interface Props {
   status: IngestStatus | null; // null: /api/v1/status unavailable
@@ -80,12 +80,21 @@ export function StatusStrip({ status, statusError, meta, region, now }: Props) {
 }
 
 function Freshness({ meta, stale, now }: { meta: Meta | undefined; stale: boolean; now: number }) {
+  const origin = provenance(meta?.data_sources);
   return (
-    <div>
-      <dt>Data from</dt>
-      <dd className={`mono ${stale ? 'warn' : ''}`} title={meta?.generated_at}>
-        {meta ? <>{stale && '▲ '}{ago(meta.generated_at, now)}</> : dash}
-      </dd>
-    </div>
+    <>
+      <div>
+        <dt>Data</dt>
+        <dd className={`mono ${origin?.live ? 'live' : ''}`} title="Where the topology window's receptions came from">
+          {origin ? <>{origin.live && '● '}{origin.text}</> : dash}
+        </dd>
+      </div>
+      <div>
+        <dt>Data from</dt>
+        <dd className={`mono ${stale ? 'warn' : ''}`} title={meta?.generated_at}>
+          {meta ? <>{stale && '▲ '}{ago(meta.generated_at, now)}</> : dash}
+        </dd>
+      </div>
+    </>
   );
 }

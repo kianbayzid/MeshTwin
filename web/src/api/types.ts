@@ -6,6 +6,14 @@ export interface Meta {
   generated_at: string;
   window: { from: string; to: string } | null; // null only for terrain.json
   source: string;
+  data_sources?: DataSources; // topology only: reception rows by origin in the window
+}
+
+export interface DataSources {
+  live?: number;
+  replay?: number;
+  synthetic?: number;
+  unknown?: number; // schema v1 rows, written before the column existed
 }
 
 export interface GridLocation {

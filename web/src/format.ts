@@ -1,3 +1,5 @@
+import type { DataSources } from './api/types';
+
 export const db = (v: number | null | undefined): string => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`);
 export const pct = (v: number): string => `${(v * 100).toFixed(1)}%`;
 export const int = (v: number): string => v.toLocaleString('en-US');
@@ -18,3 +20,19 @@ export function duration(s: number): string {
 
 export const bytes = (b: number): string =>
   b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} kB`;
+
+const ORIGIN = { live: 'Live', replay: 'Replay', synthetic: 'Synthetic', unknown: 'Unknown (pre-v2 data)' } as const;
+
+// Where the region's data came from, as one label. null when there are no counts (older summary, empty window).
+export function provenance(ds: DataSources | undefined): { text: string; live: boolean } | null {
+  if (!ds) return null;
+  const keys = Object.keys(ORIGIN) as (keyof typeof ORIGIN)[];
+  const total = keys.reduce((t, k) => t + (ds[k] ?? 0), 0);
+  if (total <= 0) return null;
+  const present = keys.filter((k) => (ds[k] ?? 0) > 0);
+  if (present.length === 1) return { text: ORIGIN[present[0]!], live: present[0] === 'live' };
+  const live = (ds.live ?? 0) / total;
+  // Floor, so a mix never reads as 100% live; a trace of live data still shows.
+  const share = live > 0 && live < 0.01 ? '<1' : String(Math.floor(live * 100));
+  return { text: `Mixed · ${share}% live`, live: false };
+}

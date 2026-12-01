@@ -78,6 +78,8 @@ test('loads the region, terrain and the status strip', async ({ page }) => {
   await expect(page.locator('.strip .region')).toHaveText('SEA');
   // No Prometheus in the test setup: the strip must say so instead of showing numbers.
   await expect(page.locator('.strip')).toContainText('metrics unavailable');
+  // The fixture's topology counts every reception as synthetic (meta.data_sources).
+  await expect(page.locator('.strip')).toContainText('Synthetic');
   const state = await page.evaluate(() => {
     const m = (window as Win).__map!;
     return { terrain: m.getTerrain()?.source, pitch: Math.round(m.getPitch()) };
