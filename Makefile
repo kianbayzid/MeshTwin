@@ -17,6 +17,7 @@ CHART   := deploy/helm/meshtwin
 KUBECTL := kubectl --context $(CTX) -n $(NS)
 HELM    := helm --kube-context $(CTX) -n $(NS)
 API_URL := http://127.0.0.1:8090
+GRAFANA_URL := http://127.0.0.1:3030
 JOBS    := topology propagation placement terrain-tiles
 # The dashboard and alert rules live in dashboards/ and are passed in as values.
 CHART_FILES := --set-file grafana.dashboard=dashboards/meshtwin.json \
@@ -59,6 +60,10 @@ smoke:
 	curl -fsS $(API_URL)/api/v1/regions | grep -q '"SEA"' && echo "smoke OK: $(API_URL)/api/v1/regions lists SEA"
 	curl -fsS $(API_URL)/api/v1/regions/SEA/terrain.json > /dev/null && echo "terrain OK"
 	curl -fsS $(API_URL)/ | grep -q '/assets/' && echo "console OK: $(API_URL)/"
+	# Datasource health, not /api/health: Grafana stays "up" with its prometheus plugin unregistered.
+	@P=$$($(KUBECTL) get secret meshtwin-grafana -o jsonpath='{.data.admin-password}' | base64 -d); \
+		curl -fsS -u "admin:$$P" $(GRAFANA_URL)/api/datasources/uid/prometheus/health | grep -q '"status":"OK"' \
+		&& echo "grafana datasource OK: $(GRAFANA_URL)"
 
 # Web console checks, as the CI web job: lockfile install, self-checks, strict build.
 # (The API image builds web/ itself; this target is for checking it on its own.)

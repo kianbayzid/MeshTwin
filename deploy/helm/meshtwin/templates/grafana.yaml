@@ -66,6 +66,8 @@ spec:
             - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
             - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
             - {name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false"}
+            # v13 background-"updates" bundled datasources (prometheus...) by deleting them first; on a read-only root fs that fails and unregisters them.
+            - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}
             - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
             - {name: GF_LOG_MODE, value: console}
             - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana-dashboards/meshtwin.json}
