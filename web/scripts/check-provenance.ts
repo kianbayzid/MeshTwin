@@ -14,4 +14,7 @@ eq(provenance({ synthetic: 2 }), { text: 'Synthetic', live: false }, 'missing ke
 eq(provenance({ ...z, live: 37218, replay: 38319, unknown: 34 }), { text: 'Mixed · 49% live', live: false }, 'mixed');
 eq(provenance({ ...z, live: 999, unknown: 1 }), { text: 'Mixed · 99% live', live: false }, 'never rounds up to 100');
 eq(provenance({ ...z, live: 1, synthetic: 999 }), { text: 'Mixed · <1% live', live: false }, 'a trace of live shows');
+eq(provenance({ ...z, live: 29, synthetic: 71 }), { text: 'Mixed · 29% live', live: false }, 'no float drift at 29%');
+eq(provenance({ ...z, live: 57, synthetic: 43 }), { text: 'Mixed · 57% live', live: false }, 'no float drift at 57%');
+eq(provenance({ ...z, live: 58, synthetic: 42 }), { text: 'Mixed · 58% live', live: false }, 'no float drift at 58%');
 console.log('check-provenance: ok');

@@ -31,8 +31,9 @@ export function provenance(ds: DataSources | undefined): { text: string; live: b
   if (total <= 0) return null;
   const present = keys.filter((k) => (ds[k] ?? 0) > 0);
   if (present.length === 1) return { text: ORIGIN[present[0]!], live: present[0] === 'live' };
-  const live = (ds.live ?? 0) / total;
+  // Integer maths (multiply before dividing): live/total*100 can land just under N and floor to N-1.
   // Floor, so a mix never reads as 100% live; a trace of live data still shows.
-  const share = live > 0 && live < 0.01 ? '<1' : String(Math.floor(live * 100));
+  const pct = Math.floor(((ds.live ?? 0) * 100) / total);
+  const share = pct === 0 && (ds.live ?? 0) > 0 ? '<1' : String(pct);
   return { text: `Mixed · ${share}% live`, live: false };
 }
