@@ -46,7 +46,7 @@ import (
 //   - meta.schema_version is 1 and meta.region matches the requested region;
 //   - meta.window is an object, except for terrain, where it is null;
 //   - terrain: see checkTerrain; profiles (shards): see checkProfiles;
-//     coverage: see checkCoverage.
+//     coverage: see checkCoverage; passes: see checkPasses.
 //
 // Duplicate keys are not rejected: the decoder keeps the last one, that is the
 // value checked, and it is the only one re-encoded and served.
@@ -97,6 +97,11 @@ func validate(region, name string, data []byte) ([]byte, error) {
 	}
 	if name == "coverage" {
 		if err := checkCoverage(doc); err != nil {
+			return nil, err
+		}
+	}
+	if name == "passes" {
+		if err := checkPasses(doc); err != nil {
 			return nil, err
 		}
 	}
@@ -252,8 +257,9 @@ func checkObject(path string, o map[string]any) error {
 			return fmt.Errorf("%s.role = %v is not one of %v", path, role, roles)
 		}
 	}
-	// model.name is the propagation model's name; every other name is a node's.
-	if path != "model" && o["name"] != nil && o["role"] != "repeater" && o["role"] != "room" {
+	// model.name is the propagation model's name and satellites[].name a
+	// satellite's (public catalogue names); every other name is a node's.
+	if path != "model" && path != "satellites[]" && o["name"] != nil && o["role"] != "repeater" && o["role"] != "room" {
 		return fmt.Errorf("%s: name set for role %v (only repeater and room may have one)", path, o["role"])
 	}
 	return nil
@@ -329,6 +335,92 @@ func checkCoverage(doc map[string]any) error {
 		return fmt.Errorf("snr_db has %d values, want rows x cols = %v", len(snr), rows*cols)
 	}
 	return nil
+}
+
+// Caps on the passes summary (docs/api-contract.md).
+const (
+	maxSatellites = 50
+	maxPasses     = 500
+	maxNoradID    = 999_999_999
+)
+
+// checkPasses checks the passes summary beyond its shape. The station's
+// location is a 0.01° cell (checkObject already checked its grid when
+// present; here it must be present); every pass is ordered rise <= peak <=
+// set, its visible part (or null) lies inside [rise, set], and its angles are
+// real elevations and azimuths.
+func checkPasses(doc map[string]any) error {
+	st, _ := doc["station"].(map[string]any)
+	if loc, _ := st["location"].(map[string]any); loc == nil {
+		return errors.New("station.location is missing or null")
+	}
+	m, _ := doc["method"].(map[string]any)
+	mask, _ := m["horizon_mask_deg"].(map[string]any)
+	for path, v := range map[string]any{"method.min_elevation_deg": m["min_elevation_deg"],
+		"method.horizon_mask_deg.min": mask["min"], "method.horizon_mask_deg.max": mask["max"], "method.horizon_mask_deg.mean": mask["mean"]} {
+		if v != nil && !inRange(v, -90, 90) {
+			return fmt.Errorf("%s = %v is not an elevation in [-90, 90]", path, v)
+		}
+	}
+	sats, ok := doc["satellites"].([]any)
+	if !ok || len(sats) > maxSatellites {
+		return fmt.Errorf("satellites: want a list of at most %d, got %d", maxSatellites, len(sats))
+	}
+	for i, v := range sats {
+		sat, _ := v.(map[string]any)
+		if !isInt(sat["norad_id"]) || !inRange(sat["norad_id"], 1, maxNoradID) {
+			return fmt.Errorf("satellites[%d].norad_id = %v, want an integer in 1-%d", i, sat["norad_id"], maxNoradID)
+		}
+		passes, ok := sat["passes"].([]any)
+		if !ok || len(passes) > maxPasses {
+			return fmt.Errorf("satellites[%d].passes: want a list of at most %d, got %d", i, maxPasses, len(passes))
+		}
+		for j, p := range passes {
+			if err := checkPass(p); err != nil {
+				return fmt.Errorf("satellites[%d].passes[%d]: %w", i, j, err)
+			}
+		}
+	}
+	return nil
+}
+
+func checkPass(v any) error {
+	p, _ := v.(map[string]any)
+	if !inRange(p["max_elevation_deg"], -90, 90) {
+		return fmt.Errorf("max_elevation_deg = %v is not an elevation in [-90, 90]", p["max_elevation_deg"])
+	}
+	if !inRange(p["peak_azimuth_deg"], 0, 360) {
+		return fmt.Errorf("peak_azimuth_deg = %v is not an azimuth in [0, 360]", p["peak_azimuth_deg"])
+	}
+	rise, ok1 := timeOf(p["rise"])
+	peak, ok2 := timeOf(p["peak"])
+	set, ok3 := timeOf(p["set"])
+	if !ok1 || !ok2 || !ok3 || rise.After(peak) || peak.After(set) {
+		return fmt.Errorf("rise %v, peak %v, set %v: want three times with rise <= peak <= set", p["rise"], p["peak"], p["set"])
+	}
+	if p["visible"] == nil {
+		return nil // terrain hides the whole pass
+	}
+	vis, _ := p["visible"].(map[string]any)
+	start, ok1 := timeOf(vis["start"])
+	end, ok2 := timeOf(vis["end"])
+	if !ok1 || !ok2 || start.After(end) || start.Before(rise) || end.After(set) {
+		return fmt.Errorf("visible %v-%v: want start <= end inside [rise, set]", vis["start"], vis["end"])
+	}
+	return nil
+}
+
+// inRange reports whether v is a JSON number in [lo, hi] (false for NaN or a non-number).
+func inRange(v any, lo, hi float64) bool {
+	x := number(v)
+	return x >= lo && x <= hi
+}
+
+// timeOf parses v as an RFC 3339 time; false when it is missing, null or not one.
+func timeOf(v any) (time.Time, bool) {
+	s, _ := v.(string)
+	t, err := time.Parse(time.RFC3339, s)
+	return t, err == nil
 }
 
 // checkProfiles checks a profiles shard beyond its shape. The allow-list already

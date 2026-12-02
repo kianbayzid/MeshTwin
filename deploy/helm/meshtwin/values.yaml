@@ -151,6 +151,33 @@ analytics:
     requests: {cpu: 250m, memory: 256Mi}
     limits: {cpu: "1", memory: 1Gi}
 
+# Satellite pass predictions (summaries/region=R/passes.json) for regions that
+# have a LoRa ground station. Off by default. Each region listed here must also be
+# in regions above and gets one CronJob, <release>-<region>-passes.
+# The station location is NEVER a value: create the Secret before enabling, e.g.
+#   kubectl --context k3d-meshtwin -n meshtwin create secret generic meshtwin-station-mco \
+#     --from-literal=lat=<deg> --from-literal=lon=<deg>
+# (<release>-station-<region in lowercase>, keys lat/lon). The chart does not create
+# it; without it the pod stays in CreateContainerConfigError and nothing runs.
+passes:
+  regions: []
+  # Default LoRa satellites (docs/data-sources.md "LoRa satellites to track").
+  norad: [69794, 46494, 67264, 57794, 67286]
+  # CelesTrak updates elements at most every 2 h and asks for no more than that.
+  # Keep in sync with MeshTwinSummaryStale (dashboards/alerts.yml, 2x schedule).
+  schedule: "5 */2 * * *"
+  activeDeadlineSeconds: 600
+  hours: 24
+  freqMhz: 436
+  antennaAglM: 2
+  # CelesTrak OMM cache (one small JSON per NORAD id), shared by every passes job.
+  ommStorage: 16Mi
+  # Not measured with terrain: sized like propagation (a GLO-30 tile as float64 is
+  # ~104 MB and the horizon box can span several). Flat terrain: 0.1 s, tiny.
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1536Mi}
+
 prometheus:
   retention: 7d
   resources:

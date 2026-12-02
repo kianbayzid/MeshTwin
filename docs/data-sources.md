@@ -92,12 +92,33 @@ the console never fetches either source.
 | **TinyGS network data** (`tinygs.com`, `api.tinygs.com`) | none | No documented public API, external MQTT feed or bulk export ([README](https://github.com/tinygs/tinyGS): "we are developing an API to access data"). An undocumented `api.tinygs.com/v2/packets?satellite=…` exists; the maintainer [said](https://github.com/tinygs/tinyGS/issues/259) it "can be used" but usage is "quite restrictive to avoid impacting the network". Checked 2026-11-12 | [Terms](https://tinygs.com/terms), [Privacy](https://tinygs.com/privacy) (2025-01-06): station owners licence their data **to TinyGS**; no reuse licence for third parties. Station locations public at 3 decimals (~110 m). Ask terms@tinygs.com in writing first | ❌ no access without written permission; do not poll or scrape |
 | **Our own TinyGS station** (Heltec WiFi LoRa 32 V3, **433 MHz variant**) | own station | Uploads to `mqtt.tinygs.com:8883` (credentials from `@tinygs_personal_bot`). Stock firmware shows only the last packet locally. Full history needs the GPL fork [`sundruid/tinyGS` aux-mqtt-v0.1.0](https://github.com/sundruid/tinyGS/releases/tag/aux-mqtt-v0.1.0) publishing to our Mosquitto (code not yet reviewed) | Firmware GPL-3.0. Joining is by invite/Telegram. Uploads must be real-time and unmodified (Privacy Policy). Our location published at ~110 m; MeshTwin outputs still snap to ~1 km | ⏳ buy the 433 MHz board; review the fork; decide OTA auto-update and auto-tune |
 | **CelesTrak GP data** (`https://celestrak.org/NORAD/elements/gp.php?CATNR=<n>&FORMAT=CSV`) | analytics fetch | Public, no account. Checked 2026-11-12 | [Usage policy](https://celestrak.org/usage-policy.php): one download per 2-hour update; directory queries at most hourly; stop on any non-200 and alert a human (>50 errors in 2 h → firewall); >100 MB/day risks a block. Catalog numbers ≥ 100000 have **no TLE format**: use CSV/JSON (OMM). Redistribution licence **UNVERIFIED** | ✅ fetch under the rules below; ⏳ before committing or serving raw elements |
+| **SatNOGS DB** (`https://db.satnogs.org/api/transmitters/?format=json&mode=89`, mode 89 = LoRa) | reference (docs only) | Public API, no account. Checked 2026-12-02 | Data **CC BY-SA 4.0** ([wiki](https://wiki.satnogs.org/DB), [about](https://db.satnogs.org/about)): reuse with attribution and share-alike. `baud` holds the LoRa **bandwidth** for these entries. Many LoRa entries cite TinyGS, so they are second-hand | ✅ frequencies in the table below, attributed; not fetched by any job |
 
 CelesTrak politeness rules:
 - Fetch only the satellites the phase uses, by `CATNR`; never `GROUP=active`.
 - Cache to disk; re-fetch only when the cache is more than 2 h old, and only when a job runs.
 - Any non-200 stops the fetch with no retry and logs/alerts. `https://celestrak.org` only, never `.com`.
 - Raw element sets are not committed or served by the API; tests use synthetic elements.
+
+### LoRa satellites to track (Satellite Phase B default, checked 2026-12-02)
+Active per CelesTrak SATCAT (`OPS_STATUS_CODE` `+`, no decay date; `satcat/records.php?CATNR=<n>`, one id per request).
+Frequencies from SatNOGS DB (CC BY-SA 4.0) unless noted. **Transmit power / EIRP is UNVERIFIED for every
+satellite**, so no predicted SNR yet. TinyGS's firmware (GPL-3.0, `src/Mqtt/MQTT_Client.cpp` @ `0890fb1`) has **no
+static satellite list**: the server pushes name, NORAD and modem settings at run time, so the list is TinyGS
+server data (no third-party access, row above) and is not copied from tinygs.com.
+
+| satellite | NORAD | LoRa downlink | modem | orbit (SATCAT) | frequency source |
+|---|---|---|---|---|---|
+| HUCSat | 69794 | 437.400 MHz | BW 125 kHz; SF/CR **UNVERIFIED** | 393×382 km, 51.6° (ISS-deployed 2026-07; SATCAT launch date is the ISS's) | IARU coordination, 26 Aug 2025 ([record](https://iaru.amsat-uk.org/finished_detail.php?serialnum=1045)) |
+| Norbi | 46494 | 436.703 MHz | SF/BW/CR **UNVERIFIED** (community: SF10, 250 kHz) | 406×398 km, 97.9° (low: may decay soon) | Zadorozhny et al., *IEEE Access* 10 (2022), via arXiv 2506.20858 |
+| Kowsar 1.5 | 67264 | 436.100 MHz | SF8 / 125 kHz / 4/5, sync 0x34 | 504×483 km, 97.4° | SatNOGS (cites community doc / TinyGS) |
+| Tianqi-23 | 57794 | 400.265 MHz | BW 125 kHz | 825×805 km, 50.0° (not amateur band; 433 MHz antenna match **UNVERIFIED**) | SatNOGS (cites TinyGS) |
+| MULE 4T | 67286 | 436.700 MHz | BW 250 kHz | 493×479 km, 97.4° | SatNOGS (cites tinygs.com) |
+
+- Opt-in, identity unconfirmed (SATCAT "OBJECT x"): 64884 (436.723), 64888 (436.365, 404 km, low), 67278 (435.416),
+  67262 (435.735, ~62 s beacon). NORAD 101391 (436.350, unknown identity) is a test case for catalog numbers
+  ≥ 100000 (OMM only). Excluded: 67680 (SATCAT "COSMOS 2606" vs SatNOGS "LoRa telemetry", unexplained).
+- Re-check SATCAT status before changing the default list; low perigees decay.
 
 ## Privacy rules that apply to all sources
 - Metadata only. Payloads are not decrypted and not stored.

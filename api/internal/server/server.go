@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/regions/{region}/links/{a}/{b}/profile", s.profile)
 	mux.HandleFunc("GET /api/v1/regions/{region}/placement", s.summaryHandler("placement", placementQuery))
 	mux.HandleFunc("GET /api/v1/regions/{region}/coverage", s.summaryHandler("coverage", nil))
+	mux.HandleFunc("GET /api/v1/regions/{region}/passes", s.summaryHandler("passes", nil))
 	mux.HandleFunc("GET /api/v1/regions/{region}/terrain.json", s.summaryHandler("terrain", nil))
 	// A wildcard must be a whole segment, so "{y}.png" is matched as {file} and parsed in tile.
 	mux.HandleFunc("GET /api/v1/regions/{region}/terrain/{z}/{x}/{file}", s.tile)
@@ -366,8 +367,9 @@ func addHead(info *regionInfo, name string, data []byte) {
 	if json.Unmarshal(data, &head) != nil {
 		return
 	}
-	// Terrain changes only with the DEM; it says nothing about how fresh the mesh data is.
-	if t := head.Meta.GeneratedAt.UTC(); name != "terrain" && (info.UpdatedAt == nil || t.After(*info.UpdatedAt)) {
+	// Terrain changes only with the DEM and passes are predictions, not mesh data:
+	// neither says how fresh the mesh data is.
+	if t := head.Meta.GeneratedAt.UTC(); name != "terrain" && name != "passes" && (info.UpdatedAt == nil || t.After(*info.UpdatedAt)) {
 		info.UpdatedAt = &t
 	}
 	if name == "topology" && head.Stats != nil {

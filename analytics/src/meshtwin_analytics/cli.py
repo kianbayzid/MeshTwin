@@ -5,6 +5,7 @@ import argparse
 import json
 import logging
 import math
+import os
 import re
 import sys
 import time
@@ -78,7 +79,7 @@ def _parser() -> argparse.ArgumentParser:
         window(sp)
 
     def window(sp: argparse.ArgumentParser) -> None:
-        sp.add_argument("--region", default="SEA")
+        sp.add_argument("--region", type=region, default="SEA")
         sp.add_argument("--from", dest="frm", type=iso_us, help="window start (ISO 8601)")
         sp.add_argument("--to", type=iso_us, help="window end, exclusive (ISO 8601)")
         sp.add_argument("--window", type=duration_us, default=DAY_US, help="default 24h")
@@ -115,9 +116,13 @@ def _parser() -> argparse.ArgumentParser:
     tt.add_argument("--maxzoom", type=int, default=12)
     tt.add_argument("--out", required=True, help="output root: directory or s3://bucket")
     ps = sub.add_parser("passes", help="predict satellite passes over one ground station")
-    snapped = "; snapped to the ~1 km cell centre before use, so the horizon mask is the cell's"
-    ps.add_argument("--lat", type=float, required=True, help="station latitude" + snapped)
-    ps.add_argument("--lon", type=float, required=True, help="station longitude" + snapped)
+    ps.add_argument("--region", type=region, required=True, help="writes summaries/region=R/")
+    snapped = (
+        " (default env STATION_%s, e.g. from a Kubernetes Secret); snapped to the ~1 km cell "
+        "centre before use, so the horizon mask is the cell's"
+    )
+    ps.add_argument("--lat", type=float, help="station latitude" + snapped % "LAT")
+    ps.add_argument("--lon", type=float, help="station longitude" + snapped % "LON")
     ps.add_argument("--antenna-agl-m", type=float, default=2.0, help="default 2")
     ps.add_argument("--norad", type=norad_ids, required=True, help="NORAD ids, e.g. 25544,43017")
     ps.add_argument("--hours", type=float, default=24.0, help="window length (default 24)")
@@ -132,8 +137,28 @@ def _parser() -> argparse.ArgumentParser:
     ps.add_argument("--omm-dir", type=Path, required=True, help="CelesTrak OMM cache directory")
     ps.add_argument("--dem-dir", type=Path, help="Copernicus GLO-30 tiles (default: flat terrain)")
     ps.add_argument("--min-elevation-deg", type=float, default=0.0, help="drop lower passes")
-    ps.add_argument("--out", type=Path, required=True, help="output directory for passes.json")
+    ps.add_argument("--out", required=True, help="output root: directory or s3://bucket")
     return p
+
+
+def region(text: str) -> str:
+    """2-8 ASCII letters or digits, as ingest's validRegion: it becomes part of output paths."""
+    if not (2 <= len(text) <= 8 and text.isascii() and text.isalnum()):
+        raise argparse.ArgumentTypeError(f"region must be 2-8 ASCII letters or digits: {text!r}")
+    return text
+
+
+def _station_coord(flag: float | None, env: str) -> float:
+    """The flag, else env var `env`. Error messages never echo the value (a home location)."""
+    if flag is not None:
+        return flag
+    raw = os.environ.get(env)
+    if not raw:
+        raise SystemExit(f"station location missing: pass --lat/--lon or set {env}")
+    try:
+        return float(raw)
+    except ValueError:
+        raise SystemExit(f"{env} is not a number") from None
 
 
 def norad_ids(text: str) -> list[int]:
@@ -419,14 +444,17 @@ def _rfc3339(t: datetime) -> str:
 
 
 def _passes(args: argparse.Namespace) -> dict[str, Any]:
-    """Write <out>/passes.json. The station is snapped (geo.snap) before anything is computed, so
-    no output is a function of the exact position; the horizon mask is output only as
-    min/max/mean (a per-azimuth profile is a terrain fingerprint of the cell)."""
-    if not (-90 <= args.lat <= 90 and -180 <= args.lon <= 180):
-        raise SystemExit("--lat/--lon out of range")
+    """Write summaries/region=R/passes.json (docs/api-contract.md). The station is snapped
+    (geo.snap) before anything is computed, so no output is a function of the exact position;
+    the horizon mask is output only as min/max/mean (a per-azimuth profile is a terrain
+    fingerprint of the cell)."""
+    raw_lat = _station_coord(args.lat, "STATION_LAT")
+    raw_lon = _station_coord(args.lon, "STATION_LON")
+    if not (-90 <= raw_lat <= 90 and -180 <= raw_lon <= 180):
+        raise SystemExit("station latitude/longitude out of range")
     # Privacy: compute from the ~1 km cell centre, never the exact point (cost: the mask and
     # geometry are for the cell centre, not the roof; ~0.1 s / ~0.1 deg on pass predictions).
-    cell = snap(args.lat, args.lon)
+    cell = snap(raw_lat, raw_lon)
     assert cell is not None
     lat, lon, agl = cell["lat"], cell["lon"], args.antenna_agl_m
     if not 0 < args.hours <= 24 * 7:
@@ -442,8 +470,8 @@ def _passes(args: argparse.Namespace) -> dict[str, Any]:
 
     try:
         omms = satellite.fetch_omm(args.norad, args.omm_dir)
-    except RuntimeError as e:
-        raise SystemExit(str(e)) from e
+    except (RuntimeError, OSError) as e:  # one line, exit 1: the CronJob shows Failed
+        raise SystemExit(f"passes: {e}") from None
 
     t0 = time.perf_counter()
     terrain: Terrain = FlatTerrain()
@@ -476,6 +504,7 @@ def _passes(args: argparse.Namespace) -> dict[str, Any]:
         found = satellite.find_passes(
             satellite.look_fn(sat, start, station), args.hours * 3600, mask
         )
+        found.sort(key=lambda p: p.rise_s)
         passes = [_pass_json(p, start, args.freq_mhz) for p in found]
         passes = [p for p in passes if p["max_elevation_deg"] >= args.min_elevation_deg]
         n_passes += len(passes)
@@ -494,14 +523,17 @@ def _passes(args: argparse.Namespace) -> dict[str, Any]:
     doc = {
         "meta": {
             "schema_version": 1,
+            "region": args.region,
             "generated_at": _rfc3339(datetime.now(UTC)),
-            "source": "passes-job",
-            "station": cell,
-            "antenna_agl_m": agl,
             "window": {"from": _rfc3339(start), "to": _rfc3339(end)},
+            "source": "passes-job",
+        },
+        "station": {"location": cell, "antenna_agl_m": agl},
+        "method": {
+            "model": "SGP4",
+            "terrain": dem,
             "freq_mhz": args.freq_mhz,
             "min_elevation_deg": args.min_elevation_deg,
-            "terrain": dem,
             "horizon_mask_deg": {
                 "min": round(float(mask.min()), 2),
                 "max": round(float(mask.max()), 2),
@@ -511,11 +543,8 @@ def _passes(args: argparse.Namespace) -> dict[str, Any]:
         },
         "satellites": sats,
     }
-    args.out.mkdir(parents=True, exist_ok=True)
-    path = args.out / "passes.json"
-    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
     return {
-        "written": [str(path)],
+        "written": write_summaries(args.region, {"passes": doc}, args.out),
         "satellites": len(sats),
         "passes": n_passes,
         "terrain": dem,

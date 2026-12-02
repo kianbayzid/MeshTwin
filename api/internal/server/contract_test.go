@@ -27,7 +27,7 @@ func contractExamples(t *testing.T) map[string]map[string]any {
 	marker := map[string]string{
 		"regions": "regions", "stats": "topology", "baseline": "resilience", "summary": "residuals",
 		"observed_but_predicted_impossible": "surprising", "params": "profiles", "candidates": "placement",
-		"grid": "coverage", "encoding": "terrain", "ingest": "status",
+		"grid": "coverage", "satellites": "passes", "encoding": "terrain", "ingest": "status",
 	}
 	out := map[string]map[string]any{}
 	for _, m := range regexp.MustCompile("(?s)```json\r?\n(.*?)```").FindAllStringSubmatch(string(doc), -1) {
@@ -109,7 +109,9 @@ func TestContractExamples(t *testing.T) {
 			}
 			continue
 		}
-		b, _ := json.Marshal(storedForm(ex, name))
+		doc := storedForm(ex, name)
+		doc["meta"].(map[string]any)["region"] = "SEA" // the passes example is MCO; every file here is served as SEA
+		b, _ := json.Marshal(doc)
 		writeSummary(t, root, "SEA", name, string(b))
 	}
 	h := New(store.Local{Root: root}, Embedded, time.Minute).Handler()
@@ -121,6 +123,7 @@ func TestContractExamples(t *testing.T) {
 		"profiles":   "/api/v1/regions/SEA/links/3491927B/351FC1F9/profile",
 		"placement":  "/api/v1/regions/SEA/placement",
 		"coverage":   "/api/v1/regions/SEA/coverage",
+		"passes":     "/api/v1/regions/SEA/passes",
 		"terrain":    "/api/v1/regions/SEA/terrain.json",
 	} {
 		rec := get(t, h, url)
@@ -143,9 +146,10 @@ func TestContractExamples(t *testing.T) {
 func TestRealAnalyticsOutput(t *testing.T) {
 	h := New(store.Local{Root: "../../testdata"}, Embedded, time.Minute).Handler()
 	// coverage.json is added once the placement job writes it; until then it is 503 (not_ready) and unlisted.
-	summaries, coverageStatus := 7, 503
+	// passes.json is a synthetic fixture (Satellite Phase B), served and listed like the rest.
+	summaries, coverageStatus := 8, 503
 	if _, err := os.Stat("../../testdata/summaries/region=SEA/coverage.json"); err == nil {
-		summaries, coverageStatus = 8, 200
+		summaries, coverageStatus = 9, 200
 	}
 	for _, tc := range []struct {
 		url    string
@@ -158,6 +162,7 @@ func TestRealAnalyticsOutput(t *testing.T) {
 		{"/api/v1/regions/SEA/links/residuals?sort=observations&limit=5", 200},
 		{"/api/v1/regions/SEA/links/surprising", 200},
 		{"/api/v1/regions/SEA/placement?top=3", 200},
+		{"/api/v1/regions/SEA/passes", 200},
 		{"/api/v1/regions/SEA/terrain.json", 200},
 		{"/api/v1/regions/SEA/terrain/8/40/89.png", 200},
 		{"/api/v1/regions/SEA/links/04080AC9/3491927B/profile", 200},

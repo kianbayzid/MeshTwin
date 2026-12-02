@@ -105,6 +105,12 @@ lint:
 	$(HELM) lint $(CHART) $(CHART_FILES) -f $(CHART)/values-smoke.yaml
 	$(HELM) template meshtwin $(CHART) $(CHART_FILES) > /dev/null
 	$(HELM) template meshtwin $(CHART) $(CHART_FILES) -f $(CHART)/values-smoke.yaml > /dev/null
+	$(HELM) template meshtwin $(CHART) $(CHART_FILES) --set 'passes.regions={SEA}' > /dev/null
+	# passes validation must reject: region not in regions, duplicate, empty norad list.
+	set -e; for bad in 'passes.regions={MCO}' 'passes.regions={SEA,SEA}' 'passes.regions={SEA},passes.norad=null'; do \
+		if $(HELM) template meshtwin $(CHART) $(CHART_FILES) --set "$$bad" > /dev/null 2>&1; then \
+			echo "passes validation accepted $$bad"; exit 1; fi; \
+	done
 	@echo "lint + template OK"
 
 clean:
