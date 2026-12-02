@@ -404,7 +404,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "terrain-tiles":
         _print(_terrain_tiles(args))
         return 0
-    run = _run(args)
+    try:
+        run = _run(args)
+    except NoReceptionsError:
+        # A fresh region is a normal state, not a failed job. Write nothing: an empty summary
+        # would make the API list the region and the console show an empty map.
+        log.warning("no receptions for region %s yet: nothing written", args.region)
+        return 0
     report: dict[str, Any]
     if args.command == "propagation":
         report = _propagation(run, args.dem_dir, args.out)

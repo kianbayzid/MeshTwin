@@ -199,3 +199,22 @@ def test_placement_with_empty_dem_dir_is_flat_not_empty(
     method = json.loads(capsys.readouterr().out)["method"]
     assert method["dem"] == cli.FLAT
     assert method["candidates_scored"] > 0
+
+
+@pytest.mark.parametrize("cmd", ["topology", "propagation", "placement"])
+@pytest.mark.parametrize("empty_root", [False, True], ids=["empty-region", "empty-root"])
+def test_no_receptions_is_not_a_failure(
+    cmd: str,
+    empty_root: bool,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A fresh live region: exit 0, one warning, and no summary written (not even empty)."""
+    out = tmp_path / "out"
+    root = tmp_path / "parquet" if empty_root else HASH1
+    if empty_root:
+        root.mkdir()
+    assert cli.main([cmd, "--root", str(root), "--region", "XXX", "--out", str(out)]) == 0
+    assert not out.exists() and capsys.readouterr().out == ""
+    assert "no receptions for region XXX yet: nothing written" in caplog.text
