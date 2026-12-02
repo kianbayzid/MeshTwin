@@ -165,3 +165,13 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
      history needs a GPL fork with a local MQTT publisher (code not yet reviewed). Orbits from CelesTrak as CSV/JSON
      (OMM; new catalog numbers have no TLE), under its one-download-per-2-hours rule. Log which satellite auto-tune had
      the radio on, or "no reception" is ambiguous. Station locations are snapped like node locations.
+   - **Satellite Phase A: pass predictor (done 2026-12-01, verifier PASS on round 2; round 1 failed on untested
+     azimuth, curvature and partial-pass properties found by mutation; matches Skyfield within 0.7 s / 0.13°).** Analytics only, `meshtwin-analytics
+     passes`: CelesTrak OMM (by `CATNR`, cached, politeness rules in `docs/data-sources.md`) → SGP4 (`sgp4`
+     library, Vallado's reference code) → TEME → Earth-fixed (GMST, polar motion ignored: metres) → station az/el/
+     slant range → passes (rise, peak, set, max elevation) → terrain horizon mask from GLO-30 (k = 4/3, as the
+     propagation model) → visible part of each pass → FSPL at the slant range. Output `passes.json` with the station
+     snapped to ~1 km; the mask itself is not output (a 1° terrain profile around the exact station is a
+     fingerprint). Element age is reported; TLE/OMM error grows ~1–3 km/day, so old elements are flagged.
+     - Not in A: predicted SNR (needs each satellite's EIRP, **UNVERIFIED** per satellite), API/console, receive
+       side. Tests use synthetic elements; no raw elements committed.

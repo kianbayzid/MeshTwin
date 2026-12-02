@@ -32,6 +32,7 @@ sets how far back the node registry looks (see below). `--min-confidence 0.5` dr
 | `propagation.py` | `Radio` assumptions, `PropagationModel` interface, `FsplKnifeEdge` |
 | `compare.py` | residuals per measured link, surprising pairs, their JSON |
 | `placement.py` | candidate grid cells, predicted new links, reachability gain, score, JSON |
+| `satellite.py` | satellite passes for one station: CelesTrak OMM fetch (cached 2 h), SGP4, TEME → Earth-fixed (GMST), az/el/range, pass finder, terrain horizon mask (`passes` command) |
 | `pipeline.py` / `cli.py` | wiring, timings, command line |
 
 ## The algorithm in plain words

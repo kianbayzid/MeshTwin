@@ -292,3 +292,19 @@ User's USB MeshCore radio (Orlando, `MCO`) → meshcore-packet-capture on the Wi
 - The −120 noise floor is the firmware's clamp, so it's a bound, not a measurement: Phase B treats it as censored.
 - Multi-region and the live/synthetic label have no numbers: functional changes, verified by tests. `make smoke` with
   several regions has not been run.
+
+## Satellite Phase A: pass predictor (2026-12-01)
+
+`meshtwin-analytics passes`, Windows dev laptop, flat terrain.
+
+| case | result |
+|---|---|
+| 24 h × 5 synthetic satellites (in-process) | 0.08–0.11 s, 31 passes (horizon mask 0.04 s: 360 rays × 1,667 samples) |
+| 24 h, ISS + NOAA 19, real CelesTrak elements, whole command | 1.8 s including `uv run` startup and 2 fetches (cached after) |
+| vs Skyfield (independent pass finder and frames, same SGP4 core), 10 full passes | worst difference: rise 0.3 s, peak 0.4 s, set 0.7 s, max elevation 0.04°, peak azimuth 0.13° |
+
+- Station: a public point (downtown Orlando, snapped), not the user's location. Output times are whole seconds, so
+  ±0.5 s is the floor of the comparison.
+- Element age at window end: 37–40 h. SGP4 error grows ~1–3 km/day from the epoch; passes are flagged stale past 72 h.
+- Mutation check by the verifier: azimuth convention, curvature, partial-pass flag, redirect and timeout handling
+  each have a test that fails when that line is broken.
