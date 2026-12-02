@@ -175,3 +175,10 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
      fingerprint). Element age is reported; TLE/OMM error grows ~1–3 km/day, so old elements are flagged.
      - Not in A: predicted SNR (needs each satellite's EIRP, **UNVERIFIED** per satellite), API/console, receive
        side. Tests use synthetic elements; no raw elements committed.
+   - **Satellite Phase B: passes in the API and console (started 2026-12-02).** Contract:
+     `GET /api/v1/regions/{region}/passes` (`docs/api-contract.md`). Order: contract (lead) → analytics writes the
+     summary (`--region`, S3, station from env `STATION_LAT/LON`) ∥ API endpoint + validation → verifier → platform
+     (a `passes` CronJob per region with a station; station from a Kubernetes Secret, never Helm values; OMM cache on
+     a small PVC; `backoffLimit: 0` so a CelesTrak error is never retried; stale alert at 2× schedule) → verifier →
+     merge into `Frontend` → console (next-pass list + sky track) → verifier. Default satellite list from
+     protocol-researcher (active LoRa satellites, cited in `docs/data-sources.md`).

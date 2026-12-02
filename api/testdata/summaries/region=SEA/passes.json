@@ -1,0 +1,30 @@
+{
+  "meta": {"schema_version": 1, "region": "SEA", "generated_at": "2026-11-12T19:00:00Z",
+           "window": {"from": "2026-11-12T19:00:00Z", "to": "2026-11-13T19:00:00Z"}, "source": "passes-job"},
+  "station": {"location": {"lat": 47.62, "lon": -122.35, "grid_deg": 0.01}, "antenna_agl_m": 2.0},
+  "method": {"model": "SGP4", "terrain": "Copernicus GLO-30", "freq_mhz": 436.0, "min_elevation_deg": 0.0,
+             "horizon_mask_deg": {"min": -0.1, "max": 2.4, "mean": 0.5, "max_km": 50.0}},
+  "satellites": [
+    {"norad_id": 25544, "name": "ISS (ZARYA)", "element_epoch": "2026-11-12T03:10:00Z",
+     "element_age_hours": 39.8, "stale": false,
+     "passes": [
+       {"rise": "2026-11-13T02:14:05Z", "peak": "2026-11-13T02:19:20Z", "set": "2026-11-13T02:24:31Z",
+        "duration_s": 626, "max_elevation_deg": 41.3, "peak_azimuth_deg": 201.7, "min_range_km": 604,
+        "fspl_db_at_min_range": 140.8,
+        "visible": {"start": "2026-11-13T02:14:52Z", "end": "2026-11-13T02:24:31Z", "duration_s": 579},
+        "partial": false},
+       {"rise": "2026-11-13T03:51:40Z", "peak": "2026-11-13T03:54:02Z", "set": "2026-11-13T03:56:20Z",
+        "duration_s": 280, "max_elevation_deg": 1.9, "peak_azimuth_deg": 312.4, "min_range_km": 2213,
+        "fspl_db_at_min_range": 152.3, "visible": null, "partial": false}
+     ]},
+    {"norad_id": 43017, "name": "AO-91", "element_epoch": "2026-11-08T11:00:00Z",
+     "element_age_hours": 128.0, "stale": true,
+     "passes": [
+       {"rise": "2026-11-12T19:00:00Z", "peak": "2026-11-12T19:03:10Z", "set": "2026-11-12T19:09:45Z",
+        "duration_s": 585, "max_elevation_deg": 12.6, "peak_azimuth_deg": 0.0, "min_range_km": 1702,
+        "fspl_db_at_min_range": 149.9,
+        "visible": {"start": "2026-11-12T19:00:00Z", "end": "2026-11-12T19:08:30Z", "duration_s": 510},
+        "partial": true}
+     ]}
+  ]
+}

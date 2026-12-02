@@ -103,5 +103,6 @@ spec:
                   {{- range $name, $_ := .Values.analytics.jobs }}
                   - analytics-{{ $name }}
                   {{- end }}
+                  - analytics-passes
       ports:
         - {port: s3, protocol: TCP}

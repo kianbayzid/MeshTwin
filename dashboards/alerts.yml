@@ -6,7 +6,7 @@ groups:
       # Freshness: a summary older than 2x the schedule of the job that writes it
       # (deploy/helm/meshtwin/values.yaml: topology every 5 min -> topology, resilience;
       # propagation hourly -> residuals, surprising; placement hourly -> placement, coverage;
-      # terrain-tiles daily -> terrain).
+      # terrain-tiles daily -> terrain; passes every 2 h -> passes, only regions in passes.regions).
       # max by: each API replica exports the gauge; the newest view counts.
       # The gauge refreshes when an API replica reloads a summary; the readiness
       # probe (GET /api/v1/regions every 30 s) guarantees that without user traffic.
@@ -17,6 +17,8 @@ groups:
           (time() - max by (region, summary) (meshtwin_api_summary_generated_timestamp_seconds{summary=~"residuals|surprising|placement|coverage"})) > 2 * 3600
           or
           (time() - max by (region, summary) (meshtwin_api_summary_generated_timestamp_seconds{summary="terrain"})) > 2 * 86400
+          or
+          (time() - max by (region, summary) (meshtwin_api_summary_generated_timestamp_seconds{summary="passes"})) > 2 * 7200
         for: 10m
         labels: {severity: warning}
         annotations:

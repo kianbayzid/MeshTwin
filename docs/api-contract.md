@@ -46,7 +46,7 @@ Regions with at least one summary.
 {
   "regions": [
     {"region": "SEA", "updated_at": "2026-11-09T14:00:00Z", "nodes": 87, "links": 241,
-     "summaries": ["topology", "resilience", "residuals", "surprising", "profiles", "placement", "coverage", "terrain"]}
+     "summaries": ["topology", "resilience", "residuals", "surprising", "profiles", "placement", "coverage", "passes", "terrain"]}
   ]
 }
 ```
@@ -268,6 +268,45 @@ repeater or room server. Source: the nightly placement job (Console Phase 7), on
   the region simply doesn't list `coverage`.
 - Right next to a transmitter the model predicts SNRs far above anything a LoRa radio reports (free space over
   tens of metres, no receiver saturation). The value stays as predicted; the console clamps its colour scale.
+
+### `GET /api/v1/regions/{region}/passes`
+Predicted satellite passes over the region's ground station (Satellite Phase B). Source: the passes job
+(`meshtwin-analytics passes`), SGP4 on CelesTrak elements, horizon mask from the same GLO-30 terrain.
+```json
+{
+  "meta": {"schema_version": 1, "region": "MCO", "generated_at": "2026-12-02T00:27:26Z",
+           "window": {"from": "2026-12-02T00:27:26Z", "to": "2026-12-03T00:27:26Z"}, "source": "passes-job"},
+  "station": {"location": {"lat": 28.54, "lon": -81.38, "grid_deg": 0.01}, "antenna_agl_m": 2.0},
+  "method": {"model": "SGP4", "terrain": "Copernicus GLO-30", "freq_mhz": 436.0, "min_elevation_deg": 0.0,
+             "horizon_mask_deg": {"min": -0.04, "max": 3.1, "mean": 0.6, "max_km": 50.0}},
+  "satellites": [
+    {"norad_id": 25544, "name": "ISS (ZARYA)", "element_epoch": "2026-12-01T07:54:03Z",
+     "element_age_hours": 40.1, "stale": false,
+     "passes": [
+       {"rise": "2026-12-02T13:21:13Z", "peak": "2026-12-02T13:25:08Z", "set": "2026-12-02T13:29:02Z",
+        "duration_s": 469, "max_elevation_deg": 7.4, "peak_azimuth_deg": 123.4, "min_range_km": 1655,
+        "fspl_db_at_min_range": 149.6,
+        "visible": {"start": "2026-12-02T13:21:40Z", "end": "2026-12-02T13:29:02Z", "duration_s": 442},
+        "partial": false}
+     ]}
+  ]
+}
+```
+- **The station is computed at its snapped cell centre, not its raw position** (privacy rule 1). Pass times to the
+  second against public orbits are a function of the station position, so the job snaps before computing anything;
+  the outputs then reveal nothing finer than the cell. The per-azimuth horizon mask is never served (only
+  min/max/mean), and no raw orbital elements are (CelesTrak's redistribution terms are unverified).
+- `meta.window` is the prediction window, **in the future** (`from` = run time). `stale` is true when the elements are
+  more than 72 h old at `window.to`; SGP4 error grows ~1–3 km/day from the epoch.
+- Passes are sorted by `rise` within a satellite. `visible` is the part above both 0° and the terrain mask, `null` when
+  terrain hides the whole pass. `partial` marks a pass cut by the window edge (its `rise` or `set` is the edge).
+- `min_range_km` is whole km; angles one decimal; `fspl_db_at_min_range` one decimal at `method.freq_mhz` (one
+  frequency for all satellites in v1).
+- The API refuses (503) a document whose `station.location` isn't on the 0.01° grid, with more than 50 satellites or
+  more than 500 passes per satellite, with an angle out of range (elevation −90…90, azimuth 0…360), a `norad_id`
+  outside 1…999,999,999, a `rise`/`peak`/`set` out of order, or a `visible` window outside `[rise, set]`.
+- `/regions` lists `passes` when the document exists and is valid. It is not a data summary: like `terrain`, it
+  doesn't count towards `updated_at`.
 
 ### `GET /api/v1/regions/{region}/terrain.json`
 Metadata for the 3D map's elevation tiles. Source: the terrain job (`meshtwin-analytics terrain-tiles`, Console

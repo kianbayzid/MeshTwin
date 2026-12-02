@@ -241,9 +241,8 @@ def test_bad_json_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 # --- CLI ----------------------------------------------------------------------------------------
 
 
-def test_cli_passes_end_to_end(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _cached_omm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A fresh OMM cache, and no network."""
     omm_dir = tmp_path / "omm"
     omm_dir.mkdir()
     (omm_dir / f"{NORAD}.json").write_bytes(_body())
@@ -252,22 +251,41 @@ def test_cli_passes_end_to_end(
         raise AssertionError("fetched despite a fresh cache")
 
     monkeypatch.setattr(urllib.request, "urlopen", no_network)
+    return omm_dir
+
+
+def _passes_argv(omm_dir: Path, out: Path, *extra: str) -> list[str]:
     start = EPOCH - timedelta(minutes=10)
+    return [
+        "passes", "--region", "MCO", "--norad", str(NORAD), "--start", start.isoformat(),
+        "--hours", "0.5", "--omm-dir", str(omm_dir), "--out", str(out), *extra,
+    ]  # fmt: skip
+
+
+def _summary(out: Path) -> Path:
+    return out / "summaries" / "region=MCO" / "passes.json"
+
+
+def _on_grid(v: object) -> bool:
+    """A float on the 0.01 grid, written with at most two decimals (privacy rule 1)."""
+    return isinstance(v, float) and len(repr(v).split(".")[-1]) <= 2
+
+
+def test_cli_passes_end_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    omm_dir = _cached_omm(tmp_path, monkeypatch)
 
     def run(lat: float, lon: float, out: Path) -> tuple[str, str]:
-        rc = cli.main(
-            [
-                "passes", "--lat", repr(lat), "--lon", repr(lon), "--norad", str(NORAD),
-                "--start", start.isoformat(), "--hours", "0.5",
-                "--omm-dir", str(omm_dir), "--out", str(out),
-            ]
-        )  # fmt: skip
-        assert rc == 0
-        return (out / "passes.json").read_text(), capsys.readouterr().out
+        argv = _passes_argv(omm_dir, out, "--lat", repr(lat), "--lon", repr(lon))
+        assert cli.main(argv) == 0
+        return _summary(out).read_text(), capsys.readouterr().out
 
     lat, lon = 0.0031415, _overhead_lon()
     text, stdout = run(lat, lon, tmp_path / "a")
     doc = json.loads(text)
+    # Only summaries/region=MCO/passes.json is written (no old <out>/passes.json).
+    assert [p for p in (tmp_path / "a").rglob("*") if p.is_file()] == [_summary(tmp_path / "a")]
 
     # Two exact points ~0.5 km apart in the same ~1 km cell: byte-identical output (apart from
     # generated_at), so nothing in it is a function of the exact position.
@@ -281,26 +299,54 @@ def test_cli_passes_end_to_end(
 
     assert without_generated_at(text_b) == without_generated_at(text)
 
+    # Every key of the contract example (docs/api-contract.md, passes), with its type.
+    assert list(doc) == ["meta", "station", "method", "satellites"]
     meta = doc["meta"]
-    assert meta["station"] == {"lat": round(lat, 2), "lon": round(lon, 2), "grid_deg": 0.01}
-    assert meta["terrain"] == cli.FLAT
-    assert set(meta["horizon_mask_deg"]) == {"min", "max", "mean", "max_km"}
-    assert meta["window"] == {"from": "2026-12-01T11:50:00Z", "to": "2026-12-01T12:20:00Z"}
-    # Privacy: no exact coordinate (to 4+ decimals) in the file or on stdout.
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", meta["generated_at"])
+    assert meta == {
+        "schema_version": 1,
+        "region": "MCO",
+        "generated_at": meta["generated_at"],
+        "window": {"from": "2026-12-01T11:50:00Z", "to": "2026-12-01T12:20:00Z"},
+        "source": "passes-job",
+    }
+    assert doc["station"] == {
+        "location": {"lat": round(lat, 2), "lon": round(lon, 2), "grid_deg": 0.01},
+        "antenna_agl_m": 2.0,
+    }
+    loc = doc["station"]["location"]
+    assert _on_grid(loc["lat"]) and _on_grid(loc["lon"])
+    method = doc["method"]
+    assert list(method) == ["model", "terrain", "freq_mhz", "min_elevation_deg", "horizon_mask_deg"]
+    assert method["model"] == "SGP4" and method["terrain"] == cli.FLAT
+    assert isinstance(method["freq_mhz"], float) and isinstance(method["min_elevation_deg"], float)
+    assert list(method["horizon_mask_deg"]) == ["min", "max", "mean", "max_km"]
+    assert all(isinstance(v, float) for v in method["horizon_mask_deg"].values())
+    # Privacy: no exact coordinate (to 3+ decimals) in the file or on stdout.
     for raw in (lat, lon):
         for s in (repr(raw), f"{raw:.4f}", f"{raw:.3f}"):
             assert s not in text and s not in stdout
 
     (sat,) = doc["satellites"]
+    assert list(sat) == [
+        "norad_id", "name", "element_epoch", "element_age_hours", "stale", "passes",
+    ]  # fmt: skip
     assert sat["norad_id"] == NORAD and sat["name"] == "TESTSAT"
     assert sat["element_epoch"] == "2026-12-01T12:00:00Z"
-    assert sat["stale"] is False
+    assert isinstance(sat["element_age_hours"], float) and sat["stale"] is False
     assert "MEAN_MOTION" not in text and "BSTAR" not in text  # no raw elements
     (p,) = sat["passes"]
-    assert set(p) == {
+    assert list(p) == [
         "rise", "peak", "set", "duration_s", "max_elevation_deg", "peak_azimuth_deg",
         "min_range_km", "fspl_db_at_min_range", "visible", "partial",
-    }  # fmt: skip
+    ]  # fmt: skip
+    assert p["rise"] <= p["peak"] <= p["set"]
+    assert all(isinstance(p[k], int) for k in ("duration_s", "min_range_km"))
+    floats = ("max_elevation_deg", "peak_azimuth_deg", "fspl_db_at_min_range")
+    assert all(isinstance(p[k], float) for k in floats)
+    assert isinstance(p["partial"], bool)
+    assert list(p["visible"]) == ["start", "end", "duration_s"]
+    assert p["rise"] <= p["visible"]["start"] <= p["visible"]["end"] <= p["set"]
     assert p["max_elevation_deg"] > 88
     assert p["visible"]["duration_s"] == pytest.approx(p["duration_s"], abs=1)
     # 500 km at 436 MHz: 20log10(500) + 20log10(436) + 32.44 = 139.2 dB
@@ -324,3 +370,76 @@ def test_timeout_stops_cleanly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(RuntimeError, match="failed: read timed out; stopping"):
         satellite.fetch_omm([NORAD], tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_cli_passes_station_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    omm_dir = _cached_omm(tmp_path, monkeypatch)
+    lat, lon = 0.0031415, _overhead_lon()
+    monkeypatch.setenv("STATION_LAT", repr(lat))
+    monkeypatch.setenv("STATION_LON", repr(lon))
+    assert cli.main(_passes_argv(omm_dir, tmp_path / "env")) == 0
+    loc = json.loads(_summary(tmp_path / "env").read_text())["station"]["location"]
+    assert loc == {"lat": round(lat, 2), "lon": round(lon, 2), "grid_deg": 0.01}
+
+    # The flags win over the env.
+    assert (
+        cli.main(_passes_argv(omm_dir, tmp_path / "flag", "--lat", "28.5", "--lon", "-81.4")) == 0
+    )
+    loc = json.loads(_summary(tmp_path / "flag").read_text())["station"]["location"]
+    assert loc == {"lat": 28.5, "lon": -81.4, "grid_deg": 0.01}
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({}, "station location missing: pass --lat/--lon or set STATION_LAT"),
+        ({"STATION_LAT": "1.5"}, "station location missing: pass --lat/--lon or set STATION_LON"),
+        ({"STATION_LAT": "12.3456x", "STATION_LON": "2"}, "STATION_LAT is not a number"),
+        ({"STATION_LAT": "91", "STATION_LON": "2"}, "station latitude/longitude out of range"),
+    ],
+)
+def test_cli_passes_station_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str], message: str
+) -> None:
+    omm_dir = _cached_omm(tmp_path, monkeypatch)
+    monkeypatch.delenv("STATION_LAT", raising=False)
+    monkeypatch.delenv("STATION_LON", raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(SystemExit) as e:
+        cli.main(_passes_argv(omm_dir, tmp_path / "out"))
+    assert e.value.code == message  # one line, and never the value itself
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("bad", ["", "M", "../x", "MC/O", "a:b", "TOOLONGXX", "MČO", None])
+def test_cli_passes_region_validated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], bad: str | None
+) -> None:
+    argv = _passes_argv(tmp_path, tmp_path / "out", "--lat", "1", "--lon", "2")
+    i = argv.index("--region")
+    if bad is None:
+        del argv[i : i + 2]  # required
+    else:
+        argv[i + 1] = bad
+    with pytest.raises(SystemExit) as e:
+        cli.main(argv)
+    assert e.value.code == 2
+    assert ("region must be" if bad is not None else "--region") in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_cli_passes_fetch_failure_is_one_line_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def urlopen(req: urllib.request.Request, timeout: float) -> _Response:
+        raise urllib.error.HTTPError(req.full_url, 503, "busy", Message(), None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    argv = _passes_argv(tmp_path / "omm", tmp_path / "out", "--lat", "1", "--lon", "2")
+    with pytest.raises(SystemExit) as e:
+        cli.main(argv)
+    # A str code: Python prints it to stderr as one line and exits 1, without a traceback.
+    assert isinstance(e.value.code, str) and "\n" not in e.value.code
+    assert "HTTP 503" in e.value.code
+    assert not (tmp_path / "out").exists()

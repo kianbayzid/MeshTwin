@@ -1,0 +1,107 @@
+{{- /* Satellite pass predictions: one CronJob per region with a ground station (values: passes). */ -}}
+{{- $p := .Values.passes }}
+{{- range $p.regions }}
+{{- if not (and (kindIs "string" .) (regexMatch "^[A-Z0-9]{2,8}$" (toString .))) }}{{ fail (printf "passes.regions: %q is not a string of 2-8 uppercase letters/digits" (toString .)) }}{{ end }}
+{{- if not (has . $.Values.regions) }}{{ fail (printf "passes.regions: %s is not in regions %v" . $.Values.regions) }}{{ end }}
+{{- end }}
+{{- if ne (len $p.regions) (len (uniq $p.regions)) }}{{ fail (printf "passes.regions: duplicate code in %v" $p.regions) }}{{ end }}
+{{- if $p.regions }}
+{{- if not $p.norad }}{{ fail "passes.norad: list at least one NORAD id when passes.regions is set" }}{{ end }}
+{{- range $p.norad }}
+{{- /* YAML numbers arrive as float64, --set ones as int64. */ -}}
+{{- if not (and (or (kindIs "float64" .) (kindIs "int64" .) (kindIs "int" .)) (gt (float64 .) 0.0) (eq (float64 .) (floor .))) }}{{ fail (printf "passes.norad: %v is not a positive integer" .) }}{{ end }}
+{{- end }}
+{{- $norad := list }}
+{{- range $p.norad }}{{ $norad = append $norad (printf "%d" (int64 .)) }}{{ end }}
+{{- $omm := printf "%s-omm" .Release.Name }}
+{{- /* Created once and then left alone: a cache, so no upgrade ever replaces it. */ -}}
+{{- if not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace $omm) }}
+# CelesTrak OMM cache (<NORAD>.json, re-fetched only when older than 2 h), shared
+# by all passes jobs. A hook for the same reason as the DEM PVC (local-path binds
+# on first consumer, so --wait would block); pre-upgrade too, because passes is
+# usually enabled on an existing release. Uninstall leaves it (kubectl delete pvc).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $omm }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+  labels: {{- include "meshtwin.labels" (dict "root" $ "component" "analytics-passes") | nindent 4 }}
+spec:
+  # Single node: RWO is shared by every pod on the node. Files are replaced
+  # atomically (temp + rename), so two regions' jobs running at once stay safe.
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ $p.ommStorage }}
+{{- end }}
+{{- range $region := $p.regions }}
+{{- $c := dict "root" $ "component" "analytics-passes" }}
+{{- $station := printf "%s-station-%s" $.Release.Name (lower $region) }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $.Release.Name }}-{{ lower $region }}-passes
+  labels: {{- include "meshtwin.labels" $c | nindent 4 }}
+    meshtwin/region: {{ $region }}
+spec:
+  schedule: {{ $p.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $.Values.analytics.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $.Values.analytics.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $.Values.analytics.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels: {{- include "meshtwin.labels" $c | nindent 8 }}
+        meshtwin/region: {{ $region }}
+    spec:
+      backoffLimit: 0 # CelesTrak rule: any fetch error stops, never retried
+      activeDeadlineSeconds: {{ $p.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels: {{- include "meshtwin.labels" $c | nindent 12 }}
+            meshtwin/region: {{ $region }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext: {{- include "meshtwin.podSecurity" 10001 | nindent 12 }}
+          containers:
+            - name: passes
+              image: {{ $.Values.images.analytics }}
+              imagePullPolicy: {{ $.Values.pullPolicy }}
+              # No fetch-dem here: the station's tiles come from the region's other
+              # DEM jobs; if they are missing it falls back to flat terrain (labelled).
+              args:
+                - passes
+                - --region={{ $region }}
+                - --norad={{ join "," $norad }}
+                - --hours={{ $p.hours }}
+                - --freq-mhz={{ $p.freqMhz }}
+                - --antenna-agl-m={{ $p.antennaAglM }}
+                - --omm-dir=/omm
+                - --dem-dir=/dem
+                - --out=s3://{{ $.Values.s3.bucket }}
+              env:
+                {{- include "meshtwin.s3Env" $ | nindent 16 }}
+                # Never in values or a ConfigMap. Not optional: no Secret, no run.
+                - name: STATION_LAT
+                  valueFrom: {secretKeyRef: {name: {{ $station }}, key: lat}}
+                - name: STATION_LON
+                  valueFrom: {secretKeyRef: {name: {{ $station }}, key: lon}}
+              resources: {{- toYaml $p.resources | nindent 16 }}
+              securityContext: {{- include "meshtwin.containerSecurity" $ | nindent 16 }}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+                - {name: omm, mountPath: /omm}
+                - {name: dem, mountPath: /dem, readOnly: true}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+            - name: omm
+              persistentVolumeClaim: {claimName: {{ $omm }}}
+            - name: dem
+              persistentVolumeClaim: {claimName: {{ $.Release.Name }}-dem}
+{{- end }}
+{{- end }}

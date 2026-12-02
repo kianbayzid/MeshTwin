@@ -1,0 +1,10 @@
+MeshTwin {{ .Chart.AppVersion }} in namespace {{ .Release.Namespace }}, regions: {{ join ", " .Values.regions }}.
+{{- if .Values.passes.regions }}
+
+Satellite passes enabled for: {{ join ", " .Values.passes.regions }}. Each needs a station Secret that
+this chart does not create (the location is never a Helm value). Without it the passes pod stays in
+CreateContainerConfigError and nothing is fetched:
+{{- range .Values.passes.regions }}
+  kubectl --context k3d-meshtwin -n {{ $.Release.Namespace }} create secret generic {{ $.Release.Name }}-station-{{ lower . }} --from-literal=lat=<deg> --from-literal=lon=<deg>
+{{- end }}
+{{- end }}
