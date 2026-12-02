@@ -13,6 +13,7 @@ dependencies = [
     "networkx>=3.7",
     "numpy>=2.5.4",
     "pyarrow>=26.0.1",
+    "sgp4>=2.27",
     "tifffile>=2022.4.22",
 ]
 
@@ -43,6 +44,10 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF", "N"]
 strict = true
 files = ["src", "tests"]
 python_version = "3.12"
+
+[[tool.mypy.overrides]]
+module = ["sgp4.*"]  # ships no type hints; satellite.py wraps it in typed functions
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

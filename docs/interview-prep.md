@@ -141,6 +141,23 @@ No, in the bridge: one Ctrl+C runs its shutdown routine twice and each publishes
 not by guessing. Both messages are real, so the ingester stores both, and outages are counted as online-to-offline
 transitions. Unplugging the radio sends nothing at all, which is why there's a separate "stale" alert.
 
+### Satellite Phase A: pass predictor
+**31. How do you know your pass predictions are right?**
+Three ways. GMST matches Vallado's worked example to 4e-8 degrees. A synthetic overhead orbit peaks at 89.9 degrees
+with the range equal to the altitude. And on real orbits, ten passes match Skyfield, an independent library, within
+0.7 seconds and 0.13 degrees. Both use the same SGP4 core, so this checks my frame conversions and pass finding, which
+is the code I wrote.
+
+**32. All the tests passed and the verifier still failed it. Why?**
+It mutated the code: flipped the azimuth convention, removed the curvature term, hard-coded a flag. Each one still
+passed every test, so those properties weren't tested at all. A test that can't fail proves nothing. I added a test per
+mutation and checked each one fails on its mutation.
+
+**33. Why snap the station before computing, when 1 km barely changes the prediction?**
+Because the outputs leak the input. Rise and set times to the second, against public orbits, are a function of the
+exact position, so many passes could be fitted back to the house. Snapping first costs about 0.1 seconds and 0.1
+degrees, and a test proves two points in one cell give byte-identical output.
+
 ## Part 2: Design choices as questions
 
 ### Languages and tools

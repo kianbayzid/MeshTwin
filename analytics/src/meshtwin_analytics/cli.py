@@ -1,5 +1,5 @@
 """Command line: `meshtwin-analytics <command> ...` (topology, propagation, placement, evaluate,
-fetch-dem, terrain-tiles)."""
+fetch-dem, terrain-tiles, passes)."""
 
 import argparse
 import json
@@ -8,13 +8,15 @@ import math
 import re
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import compare, coverage, placement, terrain_tiles
+import numpy as np
+
+from . import compare, coverage, placement, satellite, terrain_tiles
 from .evaluate import evaluate, load_truth
-from .geo import GRID_DEG
+from .geo import EARTH_RADIUS_KM, GRID_DEG, snap
 from .load import to_us
 from .output import write_all, write_summaries
 from .pipeline import (
@@ -25,7 +27,7 @@ from .pipeline import (
     default_window,
     run_topology,
 )
-from .propagation import FsplKnifeEdge, Radio
+from .propagation import FsplKnifeEdge, Radio, fspl_db
 from .storage import output_fs
 from .terrain import FlatTerrain, Terrain, fetch_glo30, load_glo30, missing_tiles
 
@@ -112,7 +114,37 @@ def _parser() -> argparse.ArgumentParser:
     tt.add_argument("--minzoom", type=int, default=8)
     tt.add_argument("--maxzoom", type=int, default=12)
     tt.add_argument("--out", required=True, help="output root: directory or s3://bucket")
+    ps = sub.add_parser("passes", help="predict satellite passes over one ground station")
+    snapped = "; snapped to the ~1 km cell centre before use, so the horizon mask is the cell's"
+    ps.add_argument("--lat", type=float, required=True, help="station latitude" + snapped)
+    ps.add_argument("--lon", type=float, required=True, help="station longitude" + snapped)
+    ps.add_argument("--antenna-agl-m", type=float, default=2.0, help="default 2")
+    ps.add_argument("--norad", type=norad_ids, required=True, help="NORAD ids, e.g. 25544,43017")
+    ps.add_argument("--hours", type=float, default=24.0, help="window length (default 24)")
+    ps.add_argument("--start", type=iso_us, help="window start, ISO 8601 (default now, UTC)")
+    ps.add_argument(
+        "--freq-mhz",
+        type=float,
+        default=436.0,
+        help="for FSPL; default 436, a typical LoRa satellite downlink (per-satellite values "
+        "differ)",
+    )
+    ps.add_argument("--omm-dir", type=Path, required=True, help="CelesTrak OMM cache directory")
+    ps.add_argument("--dem-dir", type=Path, help="Copernicus GLO-30 tiles (default: flat terrain)")
+    ps.add_argument("--min-elevation-deg", type=float, default=0.0, help="drop lower passes")
+    ps.add_argument("--out", type=Path, required=True, help="output directory for passes.json")
     return p
+
+
+def norad_ids(text: str) -> list[int]:
+    """'25544,43017' -> [25544, 43017]."""
+    try:
+        ids = [int(x) for x in text.split(",")]
+    except ValueError:
+        ids = []
+    if not ids or any(n <= 0 for n in ids):
+        raise argparse.ArgumentTypeError(f"comma list of NORAD ids expected, got {text!r}")
+    return list(dict.fromkeys(ids))
 
 
 def bbox(text: str) -> tuple[float, float, float, float]:
@@ -382,6 +414,146 @@ def _terrain_tiles(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def _rfc3339(t: datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _passes(args: argparse.Namespace) -> dict[str, Any]:
+    """Write <out>/passes.json. The station is snapped (geo.snap) before anything is computed, so
+    no output is a function of the exact position; the horizon mask is output only as
+    min/max/mean (a per-azimuth profile is a terrain fingerprint of the cell)."""
+    if not (-90 <= args.lat <= 90 and -180 <= args.lon <= 180):
+        raise SystemExit("--lat/--lon out of range")
+    # Privacy: compute from the ~1 km cell centre, never the exact point (cost: the mask and
+    # geometry are for the cell centre, not the roof; ~0.1 s / ~0.1 deg on pass predictions).
+    cell = snap(args.lat, args.lon)
+    assert cell is not None
+    lat, lon, agl = cell["lat"], cell["lon"], args.antenna_agl_m
+    if not 0 < args.hours <= 24 * 7:
+        raise SystemExit("--hours must be in (0, 168]: SGP4 elements are not good for longer")
+    if agl < 0 or args.freq_mhz <= 0:
+        raise SystemExit("--antenna-agl-m must be >= 0 and --freq-mhz > 0")
+    start = (
+        datetime.fromtimestamp(args.start / 1_000_000, UTC)
+        if args.start is not None
+        else datetime.now(UTC).replace(microsecond=0)
+    )
+    end = start + timedelta(hours=args.hours)
+
+    try:
+        omms = satellite.fetch_omm(args.norad, args.omm_dir)
+    except RuntimeError as e:
+        raise SystemExit(str(e)) from e
+
+    t0 = time.perf_counter()
+    terrain: Terrain = FlatTerrain()
+    dem = FLAT
+    if args.dem_dir is not None:
+        max_km = satellite.DEFAULT_MASK_MAX_KM
+        dlat = math.degrees(max_km / EARTH_RADIUS_KM)
+        dlon = dlat / max(math.cos(math.radians(lat)), 0.01)
+        b = (lat - dlat, lon - dlon, lat + dlat, lon + dlon)
+        missing = missing_tiles(args.dem_dir, *b)
+        if missing:
+            log.warning("DEM tiles not fetched (run fetch-dem): %s; using flat terrain", missing)
+        else:
+            terrain, dem = load_glo30(args.dem_dir, *b), "Copernicus GLO-30"
+    t_dem = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    mask = satellite.horizon_mask(terrain, lat, lon, agl)
+    ground_m = float(terrain.elevation_m(np.array(lat), np.array(lon)))
+    station = satellite.Station(lat, lon, ground_m + agl)
+    t_mask = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    sats = []
+    n_passes = 0
+    for norad, fields in omms.items():
+        sat = satellite.satrec(fields)
+        epoch = datetime.fromisoformat(fields["EPOCH"]).replace(tzinfo=UTC)
+        age_h = (end - epoch).total_seconds() / 3600  # worst case: at the window end
+        found = satellite.find_passes(
+            satellite.look_fn(sat, start, station), args.hours * 3600, mask
+        )
+        passes = [_pass_json(p, start, args.freq_mhz) for p in found]
+        passes = [p for p in passes if p["max_elevation_deg"] >= args.min_elevation_deg]
+        n_passes += len(passes)
+        sats.append(
+            {
+                "norad_id": norad,
+                "name": fields.get("OBJECT_NAME"),
+                "element_epoch": _rfc3339(epoch),
+                "element_age_hours": round(age_h, 1),
+                "stale": age_h > satellite.STALE_AFTER_H,
+                "passes": passes,
+            }
+        )
+    t_passes = time.perf_counter() - t0
+
+    doc = {
+        "meta": {
+            "schema_version": 1,
+            "generated_at": _rfc3339(datetime.now(UTC)),
+            "source": "passes-job",
+            "station": cell,
+            "antenna_agl_m": agl,
+            "window": {"from": _rfc3339(start), "to": _rfc3339(end)},
+            "freq_mhz": args.freq_mhz,
+            "min_elevation_deg": args.min_elevation_deg,
+            "terrain": dem,
+            "horizon_mask_deg": {
+                "min": round(float(mask.min()), 2),
+                "max": round(float(mask.max()), 2),
+                "mean": round(float(mask.mean()), 2),
+                "max_km": satellite.DEFAULT_MASK_MAX_KM,
+            },
+        },
+        "satellites": sats,
+    }
+    args.out.mkdir(parents=True, exist_ok=True)
+    path = args.out / "passes.json"
+    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    return {
+        "written": [str(path)],
+        "satellites": len(sats),
+        "passes": n_passes,
+        "terrain": dem,
+        "timings_s": {
+            "dem_load": round(t_dem, 3),
+            "horizon_mask": round(t_mask, 3),
+            "passes": round(t_passes, 3),
+        },
+    }
+
+
+def _pass_json(p: satellite.Pass, start: datetime, freq_mhz: float) -> dict[str, Any]:
+    def at(s: float) -> str:
+        return _rfc3339(start + timedelta(seconds=round(s)))
+
+    vis = (
+        {
+            "start": at(p.visible[0][0]),
+            "end": at(p.visible[-1][1]),
+            "duration_s": round(sum(e - s for s, e in p.visible)),
+        }
+        if p.visible
+        else None
+    )
+    return {
+        "rise": at(p.rise_s),
+        "peak": at(p.peak_s),
+        "set": at(p.set_s),
+        "duration_s": round(p.set_s - p.rise_s),
+        "max_elevation_deg": round(p.max_elevation_deg, 1),
+        "peak_azimuth_deg": round(p.peak_azimuth_deg, 1),
+        "min_range_km": round(p.min_range_km),
+        "fspl_db_at_min_range": round(fspl_db(p.min_range_km, freq_mhz), 1),
+        "visible": vis,  # above the terrain mask; null = geometric pass hidden by terrain
+        "partial": p.partial,  # cut by the window edge
+    }
+
+
 def _run(args: argparse.Namespace) -> TopologyRun:
     if (args.frm is None) != (args.to is None):
         raise SystemExit("--from and --to go together")
@@ -403,6 +575,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "terrain-tiles":
         _print(_terrain_tiles(args))
+        return 0
+    if args.command == "passes":
+        _print(_passes(args))
         return 0
     try:
         run = _run(args)
