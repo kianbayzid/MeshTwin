@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, loadSummaries, NO_DATA, type Missing, type Summaries } from './api/client';
-import type { IngestStatus, RegionInfo } from './api/types';
+import type { IngestStatus, Passes, RegionInfo } from './api/types';
 import { Inspector } from './components/Inspector';
 import { Legend, ViewControls } from './components/MapOverlays';
 import { MapView } from './components/MapView';
@@ -19,6 +19,7 @@ interface Loaded {
 
 const STATUS_MS = 15_000; // ingest metrics: the API caches them for 10 s
 const REGIONS_MS = 60_000; // summaries change hourly at most
+const PASSES_MS = 10 * 60_000; // the passes job runs every 2 h
 const FILTER_DEBOUNCE_MS = 150; // rebuilding 300+ link features on every slider tick stutters the map
 
 const describe = (e: unknown): string =>
@@ -54,6 +55,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<{ ingest: IngestStatus | null; error: string | null }>({ ingest: null, error: null });
   const [now, setNow] = useState(Date.now());
+  const [passes, setPasses] = useState<Passes | null>(null);
   const [layers, setLayers] = useState<Layers>(initialLayers);
   const [filters, setFilters] = useState<Filters>({ minSnr: SNR_FLOOR, minConfidence: 0.5 });
   const mapFilters = useDebounced(filters, FILTER_DEBOUNCE_MS);
@@ -117,6 +119,17 @@ export function App() {
       .catch(() => undefined); // keep showing the last good data; the strip's freshness turns amber when it ages
   }, REGIONS_MS, [region]);
 
+  // Passes come from a ground station, which need not be in the map's region (a station's region may have no mesh
+  // data yet): the map's region if it has passes, else the first region that does.
+  const listsPasses = (r: RegionInfo) => r.summaries.includes('passes');
+  const passRegion = regions.find((r) => r.region === region && listsPasses(r))?.region ?? regions.find(listsPasses)?.region ?? null;
+  usePoll(() => {
+    if (!passRegion) return setPasses(null);
+    api.passes(passRegion)
+      .then(setPasses)
+      .catch(() => setPasses(null)); // optional panel: hidden rather than an error
+  }, PASSES_MS, [passRegion]);
+
   // A region with data loads it (the map fits to its network); any other city only moves the camera.
   const pick = (code: string) => {
     setArea(code);
@@ -136,7 +149,7 @@ export function App() {
     <div className="app">
       <StatusStrip status={status.ingest} statusError={status.error} meta={data?.topology.meta} region={region ?? null} now={now} />
       <Sidebar layers={layers} setLayers={setLayers} filters={filters} setFilters={setFilters}
-        regions={regions} area={area} onPick={pick} data={data} missing={loaded?.missing ?? {}} />
+        regions={regions} area={area} onPick={pick} data={data} missing={loaded?.missing ?? {}} passes={passes} now={now} />
       <main className="stage">
         {loaded && (
           <MapView key={region ?? 'us'} base={loaded.base} data={data ?? NO_DATA} layers={layers} filters={mapFilters} view={view}

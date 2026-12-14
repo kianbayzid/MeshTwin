@@ -348,3 +348,13 @@ h3 { font-size: 14px; color: var(--ink-dim); margin-top: var(--s5); }
   padding: 6px 10px; font-size: 13px; line-height: 1.4; box-shadow: none; pointer-events: none;
 }
 .cov-popup .maplibregl-popup-tip { display: none; }
+
+/* Satellite passes (Satellite Phase B) */
+.hint-line { margin: 0 0 var(--s3); font-size: 13px; color: var(--ink-dim); }
+.hint-line.warn { color: var(--amber); }
+.passes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); font-size: 14px; }
+.passes li { display: grid; gap: 2px; }
+.pass-head { display: flex; justify-content: space-between; gap: var(--s3); }
+.pass-name { font-weight: 600; overflow-wrap: anywhere; }
+.pass-detail { font-size: 13px; color: var(--ink-dim); }
+.pass-detail.warn { color: var(--amber); }

@@ -155,3 +155,16 @@ test('node inspector answers "what if this node fails"', async ({ page }) => {
   await inspector.getByRole('button', { name: 'What if this node fails?' }).click();
   await expect(inspector).toContainText('Reachable pairs lost');
 });
+
+test('lists the ground station satellite passes', async ({ page }) => {
+  // The fixture's prediction window is 2026-11-12 19:00 → 11-13 19:00 UTC: pin the clock inside it.
+  await page.clock.install({ time: new Date('2026-11-12T20:00:00Z') });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Satellite passes' })).toBeVisible();
+  const rows = page.locator('.passes li');
+  await expect(rows).toHaveCount(2); // AO-91 set at 19:09:45, before "now"
+  await expect(rows.nth(0)).toContainText('ISS (ZARYA)');
+  await expect(rows.nth(0)).toContainText('in 6 h 14 min');
+  await expect(rows.nth(0)).toContainText('10 min clear');
+  await expect(rows.nth(1)).toContainText('hidden by terrain');
+});

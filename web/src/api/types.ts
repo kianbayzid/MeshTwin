@@ -214,3 +214,37 @@ export interface StatusResponse {
   as_of: string;
   ingest: IngestStatus;
 }
+
+// GET /regions/{region}/passes (Satellite Phase B). Times RFC 3339 UTC; the station is its 0.01° cell centre.
+export interface SatPass {
+  rise: string;
+  peak: string;
+  set: string;
+  duration_s: number;
+  max_elevation_deg: number;
+  peak_azimuth_deg: number; // clockwise from true north
+  min_range_km: number;
+  fspl_db_at_min_range: number;
+  visible: { start: string; end: string; duration_s: number } | null; // null: terrain hides the whole pass
+  partial: boolean; // cut by the prediction window's edge
+}
+
+export interface Passes {
+  meta: Meta;
+  station: { location: GridLocation; antenna_agl_m: number };
+  method: {
+    model: string;
+    terrain: string;
+    freq_mhz: number;
+    min_elevation_deg: number;
+    horizon_mask_deg: { min: number; max: number; mean: number; max_km: number };
+  };
+  satellites: {
+    norad_id: number;
+    name: string;
+    element_epoch: string;
+    element_age_hours: number;
+    stale: boolean; // orbital elements over 72 h old: predictions drift km per day
+    passes: SatPass[];
+  }[];
+}

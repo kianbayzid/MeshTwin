@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import type { Missing, Summaries } from '../api/client';
-import type { RegionInfo } from '../api/types';
+import type { Passes, RegionInfo } from '../api/types';
 import { CITIES } from '../map/cities';
 import { SNR_FLOOR, type Filters } from '../map/geojson';
 import type { Layers } from '../state';
+import { SatellitePasses } from './SatellitePasses';
 
 interface Props {
   layers: Layers;
@@ -15,6 +16,8 @@ interface Props {
   onPick: (code: string) => void;
   data: Summaries | undefined;
   missing: Missing;
+  passes: Passes | null; // a region's ground-station passes, independent of the map's region
+  now: number;
 }
 
 function Toggle({ label, icon, checked, disabled, hint, onChange }: {
@@ -61,7 +64,7 @@ const placeName = (code: string) => {
   return c ? `${c.name}, ${c.state} (${code})` : code;
 };
 
-export function Sidebar({ layers, setLayers, filters, setFilters, regions, area, onPick, data, missing }: Props) {
+export function Sidebar({ layers, setLayers, filters, setFilters, regions, area, onPick, data, missing, passes, now }: Props) {
   // A region still waiting for its first topology run stays pickable as a city, so you can fly there.
   const withData = new Set(regions.filter((r) => r.summaries.includes('topology')).map((r) => r.region));
   const set = <K extends keyof Layers>(k: K, v: Layers[K]) => setLayers({ ...layers, [k]: v });
@@ -136,6 +139,8 @@ export function Sidebar({ layers, setLayers, filters, setFilters, regions, area,
           <dt>Fit (RMSE)</dt><dd className="mono">{residuals?.summary.rmse_db != null ? `${residuals.summary.rmse_db.toFixed(1)} dB` : '—'}</dd>
         </dl>
       </section>
+
+      {passes && <SatellitePasses doc={passes} now={now} />}
     </aside>
   );
 }

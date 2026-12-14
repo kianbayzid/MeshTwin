@@ -332,3 +332,23 @@ Also from the synthetic data: two repeaters sit at ~0 m (likely in Puget Sound; 
    request to another origin and any unexpected HTTP failure fails the run, which is how the CSP font problem surfaced.
 3. **Why embed the console in the API instead of an nginx container?** One origin (no CORS), one CSP, one image to
    scan and sign, ETags already there. The cost is coupling: a UI change rebuilds the API image (+2.9 MB).
+
+## Satellite passes panel (Satellite Phase B, 2026-12-02)
+- Sidebar section "Satellite passes": the next 6 passes across all satellites, soonest first. Each row: satellite,
+  "in 1 h 5 min" or "overhead now", local rise–set, peak elevation and compass direction, minutes clear of terrain
+  or "hidden by terrain", and "old orbit data" when the elements are over 72 h old. States are words, not colours.
+- Source region: the map's region if it lists `passes`, else the first region that does. A ground station's region
+  may have no mesh data yet (MCO), and the panel must still show. Fetched every 10 min (the job runs every 2 h);
+  a failed fetch hides the panel instead of raising an error.
+- Pure helpers in `src/passes.ts` (`upcoming`, `compass`, `until`), checked by `scripts/check-passes.ts`. The e2e
+  test pins the browser clock inside the fixture's window, so it doesn't depend on today's date.
+- Not in this phase: a sky track. The contract only has the peak azimuth, not the rise/set azimuths or a track.
+
+## Interview questions (Satellite passes panel)
+1. **Why isn't the passes panel tied to the map's region?** A ground station can exist before its region has mesh
+   data; MCO has a station and no topology yet. Tying the panel to the map would hide the one thing that region has.
+2. **How do you test a countdown in a browser test?** Pin the page clock (Playwright `clock.install`) inside the
+   fixture's prediction window, then assert the exact text ("in 6 h 14 min"). Without that, the test passes or fails
+   depending on the day it runs.
+3. **Why no sky plot?** It would need the azimuth along the whole pass, and the API serves only the peak. Drawing a
+   curve through rise, peak and set from guesses would show precision the data doesn't have.
