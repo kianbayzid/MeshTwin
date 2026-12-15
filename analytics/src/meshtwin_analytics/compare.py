@@ -6,6 +6,7 @@ between the SNAPPED cell centres, so it reveals nothing finer than the published
 """
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Any
@@ -15,6 +16,7 @@ import numpy as np
 from .aggregate import LinkEvidence, percentile
 from .geo import GRID_DEG, haversine_km, snap
 from .model import Node
+from .observers import MODEL, NoiseFloor, link_floor, measured_floors
 from .pipeline import TopologyRun
 from .propagation import (
     K_FACTOR,
@@ -23,6 +25,7 @@ from .propagation import (
     PropagationModel,
     Radio,
     Site,
+    with_noise_floor,
 )
 from .summaries import meta, public_id
 
@@ -43,6 +46,8 @@ class Residual:
     observed_snr_db: float  # median of last-hop samples
     samples: int
     confidence: float
+    noise_floor_dbm: float  # the floor prediction.predicted_snr_db was computed with
+    noise_floor_source: str  # observers.MEASURED / MEASURED_CLAMPED / MODEL
 
     @property
     def residual_db(self) -> float:
@@ -54,6 +59,23 @@ class Unseen:
     a: str
     b: str
     prediction: LinkPrediction
+    noise_floor_dbm: float
+    noise_floor_source: str
+
+
+def _floored(
+    run: TopologyRun,
+    a: str,
+    b: str,
+    samples: Mapping[str, int],
+    p: LinkPrediction,
+    radio: Radio,
+    floors: Mapping[str, NoiseFloor | None],
+) -> tuple[LinkPrediction, float, str]:
+    """p against the receiving observer's measured floor (docs/api-contract.md, residuals)."""
+    observers = {k for k in (a, b) if run.graph.nodes[k]["observer"]}
+    floor, source = link_floor(a, b, observers, samples, floors, radio.noise_floor_dbm)
+    return with_noise_floor(p, radio.noise_floor_dbm, floor), floor, source
 
 
 def site(node: Node, radio: Radio) -> Site | None:
@@ -64,6 +86,7 @@ def site(node: Node, radio: Radio) -> Site | None:
 
 def residuals(run: TopologyRun, model: PropagationModel, radio: Radio) -> list[Residual]:
     """Every exported link with measured SNR and both ends located, worst |residual| first."""
+    floors = measured_floors(run.statuses)
     rows = []
     for u, v in run.graph.edges:
         a, b = min(u, v), max(u, v)
@@ -71,10 +94,11 @@ def residuals(run: TopologyRun, model: PropagationModel, radio: Radio) -> list[R
         sa, sb = site(run.nodes[a], radio), site(run.nodes[b], radio)
         if not le.snr or sa is None or sb is None:
             continue
+        p, floor, source = _floored(
+            run, a, b, le.snr_by_observer, model.predict(sa, sb), radio, floors
+        )
         rows.append(
-            Residual(
-                a, b, model.predict(sa, sb), percentile(le.snr, 50), len(le.snr), le.confidence
-            )
+            Residual(a, b, p, percentile(le.snr, 50), len(le.snr), le.confidence, floor, source)
         )
     return sorted(rows, key=lambda r: (-abs(r.residual_db), r.a, r.b))
 
@@ -90,6 +114,7 @@ def unseen_strong(run: TopologyRun, model: PropagationModel, radio: Radio) -> li
         and (g.nodes[k]["last_heard_us"] or 0) >= run.from_us
         and site(run.nodes[k], radio) is not None
     )
+    floors = measured_floors(run.statuses)
     found = []
     for a, b in combinations(relays, 2):
         if (a, b) in run.evidence.links:
@@ -98,9 +123,10 @@ def unseen_strong(run: TopologyRun, model: PropagationModel, radio: Radio) -> li
         assert sa is not None and sb is not None
         if haversine_km(sa.lat, sa.lon, sb.lat, sb.lon) > MAX_UNSEEN_DISTANCE_KM:
             continue
-        p = model.predict(sa, sb)
+        # No samples on an unseen pair: the receiver is the observer end, tie to the lower key.
+        p, floor, source = _floored(run, a, b, {}, model.predict(sa, sb), radio, floors)
         if p.predicted_snr_db >= radio.snr_floor_db + STRONG_MARGIN_DB:
-            found.append(Unseen(a, b, p))
+            found.append(Unseen(a, b, p, floor, source))
     found.sort(key=lambda u: (-u.prediction.predicted_snr_db, u.a, u.b))
     return found[:MAX_UNSEEN]
 
@@ -185,12 +211,14 @@ def shard_profiles(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {f"profiles/{s}": doc | {"profiles": rows} for s, rows in shards.items()}
 
 
-def _link(run: TopologyRun, a: str, b: str, p: LinkPrediction) -> dict[str, Any]:
+def _link(run: TopologyRun, r: Residual | Unseen) -> dict[str, Any]:
     return {
-        "a": public_id(a),
-        "b": public_id(b),
-        "distance_km": public_distance_km(run.nodes[a], run.nodes[b]),
-        "predicted_snr_db": round(p.predicted_snr_db, 1),
+        "a": public_id(r.a),
+        "b": public_id(r.b),
+        "distance_km": public_distance_km(run.nodes[r.a], run.nodes[r.b]),
+        "predicted_snr_db": round(r.prediction.predicted_snr_db, 1),
+        "noise_floor_dbm": round(r.noise_floor_dbm, 1),
+        "noise_floor_source": r.noise_floor_source,
     }
 
 
@@ -202,9 +230,10 @@ def residuals_json(run: TopologyRun, rows: list[Residual], model: dict[str, str]
         "median_abs_residual_db": round(float(np.median(np.abs(res))), 1) if rows else None,
         "rmse_db": round(math.sqrt(float(np.mean(res**2))), 1) if rows else None,
         "bias_db": round(float(np.mean(res)), 1) if rows else None,
+        "measured_floor_links": sum(r.noise_floor_source != MODEL for r in rows),
     }
     links = [
-        _link(run, r.a, r.b, r.prediction)
+        _link(run, r)
         | {
             "observed_snr_db": round(r.observed_snr_db, 1),
             "residual_db": round(r.residual_db, 1),
@@ -223,7 +252,7 @@ def surprising_json(
     run: TopologyRun, rows: list[Residual], unseen: list[Unseen], radio: Radio
 ) -> dict[str, Any]:
     impossible = [
-        _link(run, r.a, r.b, r.prediction)
+        _link(run, r)
         | {
             "observed_snr_db": round(r.observed_snr_db, 1),
             "samples": r.samples,
@@ -234,9 +263,7 @@ def surprising_json(
         if r.prediction.predicted_snr_db < radio.snr_floor_db
     ]
     never_seen = [
-        _link(run, u.a, u.b, u.prediction)
-        | {"both_active": True, "possible_reasons": UNSEEN_REASONS}
-        for u in unseen
+        _link(run, u) | {"both_active": True, "possible_reasons": UNSEEN_REASONS} for u in unseen
     ]
     return {
         "meta": meta(run, SOURCE),

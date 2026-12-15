@@ -52,6 +52,11 @@ def _src(root: str, table: str) -> str:
     )
 
 
+def _no_files(e: duckdb.IOException) -> bool:
+    """The table's glob matched nothing: no data yet. Any other IO error (S3, auth) is real."""
+    return "No files found that match the pattern" in str(e)
+
+
 def max_rx_us(con: duckdb.DuckDBPyConnection, root: str, region: str) -> int | None:
     """Latest reception time, or None if the region (or the whole root) has none yet."""
     try:
@@ -62,7 +67,7 @@ def max_rx_us(con: duckdb.DuckDBPyConnection, root: str, region: str) -> int | N
     except duckdb.IOException as e:
         # An empty root (fresh cluster before the first flush) has nothing to glob: no data,
         # like an empty region. Any other IO error (S3, auth, permissions) still raises.
-        if "No files found that match the pattern" not in str(e):
+        if not _no_files(e):
             raise
         # DuckDB says the same for a local root that is missing or a file: a typo or a missing
         # mount must fail, not skip forever.
@@ -154,3 +159,49 @@ def latest_adverts(
         key: Advert(Node(key, ROLE_NAMES.get(int(role), "unknown"), name, lat, lon), int(t))
         for key, role, name, lat, lon, t in rows
     }
+
+
+@dataclass(frozen=True)
+class StatusRow:
+    """One observer_status row (schema.md), only the columns analytics uses. Raw values:
+    noise_floor_dbm 0 = not calibrated, -120 = clamp; counters reset on reboot."""
+
+    rx_us: int
+    status: str
+    firmware_version: str | None = None
+    radio: str | None = None
+    client_version: str | None = None
+    battery_mv: int | None = None
+    uptime_s: int | None = None
+    noise_floor_dbm: int | None = None
+    tx_air_s: int | None = None
+    rx_air_s: int | None = None
+    recv_errors: int | None = None
+    error_flags: int | None = None
+
+
+def observer_status(
+    con: duckdb.DuckDBPyConnection, root: str, region: str, frm: int, to: int
+) -> dict[str, list[StatusRow]]:
+    """Status rows in [frm, to) per observer key (upper-case), oldest first, one per status_id
+    (the retained replay on every reconnect repeats a row; keep the earliest copy).
+
+    The table is absent in buckets older than schema v3, synthetic runs and the fixtures:
+    that is no rows, not an error.
+    """
+    sql = f"""SELECT upper(observer_id), epoch_us(rx_time), status, firmware_version, radio,
+                     client_version, battery_mv, uptime_s, noise_floor_dbm, tx_air_s, rx_air_s,
+                     recv_errors, error_flags
+              FROM (SELECT * FROM {_src(root, "observer_status")} WHERE {_window_sql()}
+                    QUALIFY row_number() OVER (PARTITION BY status_id ORDER BY rx_time) = 1)
+              ORDER BY 1, 2, status_id"""
+    try:
+        rows = con.execute(sql, [region, frm, to]).fetchall()
+    except duckdb.IOException as e:
+        if not _no_files(e):
+            raise
+        return {}
+    out: dict[str, list[StatusRow]] = {}
+    for key, t, *rest in rows:
+        out.setdefault(key, []).append(StatusRow(int(t), *rest))
+    return out

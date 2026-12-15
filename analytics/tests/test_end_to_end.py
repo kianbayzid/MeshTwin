@@ -78,6 +78,7 @@ def _raw_coordinates(root: Path) -> set[float]:
 SUMMARIES = {
     "topology": "topology-job",
     "resilience": "topology-job",
+    "observers": "topology-job",  # fixtures have no observer_status: an empty list
     "residuals": "propagation-job",
     "surprising": "propagation-job",
     "placement": "placement-job",
@@ -162,6 +163,10 @@ def test_residual_summary(out_dir: Path) -> None:
     assert [abs(r) for r in res] == sorted((abs(r) for r in res), reverse=True)
     assert doc["model"] == {"name": "fspl+knife-edge", "version": "1", "dem": "flat (no DEM)"}
     assert all(lk["confidence"] >= 0.5 for lk in doc["links"])
+    # No observer_status in the fixtures: every link keeps the computed floor.
+    assert doc["summary"]["measured_floor_links"] == 0
+    assert {lk["noise_floor_source"] for lk in doc["links"]} == {"model"}
+    assert _summary(out_dir, "observers")["observers"] == []
     unseen = _summary(out_dir, "surprising")["predicted_strong_but_never_seen"]
     assert 0 < len(unseen) <= 50
     assert all(u["both_active"] and u["distance_km"] <= 30.5 for u in unseen)

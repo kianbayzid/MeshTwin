@@ -46,7 +46,7 @@ Regions with at least one summary.
 {
   "regions": [
     {"region": "SEA", "updated_at": "2026-11-09T14:00:00Z", "nodes": 87, "links": 241,
-     "summaries": ["topology", "resilience", "residuals", "surprising", "profiles", "placement", "coverage", "passes", "terrain"]}
+     "summaries": ["topology", "resilience", "residuals", "surprising", "profiles", "placement", "coverage", "passes", "observers", "terrain"]}
   ]
 }
 ```
@@ -129,11 +129,13 @@ Query: `sort=residual|abs_residual|observations` (default `abs_residual`), `limi
   "meta": {"schema_version": 1, "region": "SEA", "generated_at": "2026-11-09T03:00:00Z",
            "window": {"from": "2026-11-02T03:00:00Z", "to": "2026-11-09T03:00:00Z"}, "source": "propagation-job"},
   "model": {"name": "fspl+knife-edge", "version": "1", "dem": "Copernicus GLO-30"},
-  "summary": {"links": 198, "median_abs_residual_db": 4.1, "rmse_db": 6.3, "bias_db": -1.2},
+  "summary": {"links": 198, "median_abs_residual_db": 4.1, "rmse_db": 6.3, "bias_db": -1.2,
+              "measured_floor_links": 12},
   "links": [
     {"a": "351FC1F9", "b": "3491927B", "distance_km": 8.4,
      "predicted_snr_db": 3.2, "observed_snr_db": 6.5, "residual_db": 3.3, "samples": 1211,
-     "line_of_sight": false, "fresnel_clearance": 0.42, "diffraction_loss_db": 9.7, "confidence": 0.97}
+     "line_of_sight": false, "fresnel_clearance": 0.42, "diffraction_loss_db": 9.7, "confidence": 0.97,
+     "noise_floor_dbm": -112.0, "noise_floor_source": "measured"}
   ]
 }
 ```
@@ -144,6 +146,20 @@ Query: `sort=residual|abs_residual|observations` (default `abs_residual`), `limi
 - `summary.median_abs_residual_db`, `rmse_db` and `bias_db` are `null` when `links` is 0 (a 0 would claim a perfect fit).
 - `model.dem` is `"Copernicus GLO-30"` or `"flat (no DEM)"` when the job ran without terrain.
 - Published `distance_km` is measured between the **snapped** cell centres (0.1 km), so it reveals nothing finer than `location`.
+- **Receiver noise floor (Observer telemetry Phase B, additive).** Each link also carries
+  `"noise_floor_dbm": -112.0, "noise_floor_source": "measured"`: the floor its `predicted_snr_db` was computed with.
+  An observer's SNR is measured against the noise at its own site, so the prediction uses the same floor.
+  - The receiver is the link end that is an observer; when both are, the one that contributed more samples (tie: the
+    lower `id`). `observed_snr_db` still pools both ends' samples; only the floor comes from one observer. With
+    the default radio the computed floor is −120.0 dBm, so `measured_clamped` currently equals `model` numerically.
+  - `measured`: the median of that observer's `noise_floor_dbm` readings in `meta.window`, nulls and `0`
+    ("not calibrated") excluded. `measured_clamped`: that median is −120, the firmware's clamp, meaning "at or below
+    −120", so the floor used is `min(model floor, −120)`. `model`: no reading, so the computed floor (kTB + noise
+    figure over the bandwidth), as before.
+  - `summary.measured_floor_links` counts links with a source other than `model`.
+  - Links in both `surprising` lists carry the same two fields (for `predicted_strong_but_never_seen`, the receiver
+    is whichever end is an observer, by the same rule; no samples, so the tie goes to the lower `id`). The coverage raster keeps the computed floor: it predicts for a
+    handheld anywhere, whose noise nobody measured.
 
 ### `GET /api/v1/regions/{region}/links/surprising`
 Where the model and reality disagree most. Source: the nightly propagation job (Phase 4).
@@ -154,11 +170,13 @@ Where the model and reality disagree most. Source: the nightly propagation job (
   "observed_but_predicted_impossible": [
     {"a": "351FC1F9", "b": "9E10AA03", "distance_km": 31.2, "predicted_snr_db": -19.5,
      "observed_snr_db": 1.0, "samples": 42, "confidence": 0.74,
+     "noise_floor_dbm": -120.0, "noise_floor_source": "model",
      "possible_reasons": ["hop-hash misattribution", "ducting", "DEM misses a tall mast"]}
   ],
   "predicted_strong_but_never_seen": [
     {"a": "3491927B", "b": "C0FFEE01", "distance_km": 2.1, "predicted_snr_db": 11.0,
-     "both_active": true, "possible_reasons": ["building clutter", "antenna/feedline fault", "node misconfigured"]}
+     "both_active": true, "noise_floor_dbm": -120.0, "noise_floor_source": "measured_clamped",
+     "possible_reasons": ["building clutter", "antenna/feedline fault", "node misconfigured"]}
   ]
 }
 ```
@@ -307,6 +325,64 @@ Predicted satellite passes over the region's ground station (Satellite Phase B).
   outside 1…999,999,999, a `rise`/`peak`/`set` out of order, or a `visible` window outside `[rise, set]`.
 - `/regions` lists `passes` when the document exists and is valid. It is not a data summary: like `terrain`, it
   doesn't count towards `updated_at`.
+
+### `GET /api/v1/regions/{region}/observers`
+Observer health and channel load (Observer telemetry Phase B). Source: the topology job, from the
+`observer_status` table (`schema/schema.md`) over `meta.window`. Observers with no status rows are not listed; with none at all the job writes
+`"observers": []` (not a missing file, so an observer that went silent doesn't leave a stale document behind), and
+the console hides the panel. Rows whose `status` isn't `online`/`offline` are ignored, stats included.
+```json
+{
+  "meta": {"schema_version": 1, "region": "MCO", "generated_at": "2026-12-14T18:00:00Z",
+           "window": {"from": "2026-12-13T18:00:00Z", "to": "2026-12-14T18:00:00Z"}, "source": "topology-job"},
+  "model_noise_floor_dbm": -120.0,
+  "observers": [
+    {"id": "351FC1F9", "role": "companion", "name": null, "location": {"lat": 28.54, "lon": -81.38, "grid_deg": 0.01},
+     "status": "online", "last_seen": "2026-12-14T17:58:00Z",
+     "firmware_version": "v1.11.0", "radio": "910.525,62.5,7,5", "client_version": "meshcore-packet-capture/1.2.0",
+     "battery_mv": 4012, "uptime_s": 86400, "reboots": 0, "outages": 1,
+     "noise_floor": {"median_dbm": -112.0, "clamped": false, "readings": 288},
+     "channel": {"busy_pct": 3.4, "tx_duty_pct": 0.2, "rx_errors_per_h": 1.5, "hours": 23.9},
+     "error_flags": ["cad_timeout"]},
+    {"id": "9E10AA03", "role": "repeater", "name": "MCO-RPT-01", "location": null,
+     "status": "offline", "last_seen": "2026-12-14T12:00:00Z",
+     "firmware_version": "v1.11.0", "radio": "910.525,62.5,7,5", "client_version": "meshcoretomqtt/1.0.5",
+     "battery_mv": 3850, "uptime_s": 3600, "reboots": 1, "outages": 2,
+     "noise_floor": {"median_dbm": -120.0, "clamped": true, "readings": 40},
+     "channel": {"busy_pct": 1.1, "tx_duty_pct": 0.4, "rx_errors_per_h": 0.0, "hours": 5.5},
+     "error_flags": []}
+  ]
+}
+```
+- One entry per observer, sorted by `id`. `role` is from the observer's adverts (`repeater`, `room`, `companion`,
+  `sensor`; null if it never advertised). `id`, `name` and `location` follow the privacy rules: `location` is the
+  observer's advertised position snapped (null if it never advertised one), `name` only for a repeater or room server.
+- Latest-row fields (`status`, `firmware_version`, `radio`, `client_version`, `battery_mv`, `uptime_s`,
+  `error_flags`) come from the observer's newest row with that field non-null; null when none has it. `status` is the
+  newest row's. `last_seen` is that row's `rx_time` **rounded down to the minute**: device on/off times to the second
+  are more than a health view needs.
+- `reboots`: drops in `uptime_s` between consecutive rows. `outages`: online → offline transitions (two `offline`
+  in a row count once, the bridge sends two per Ctrl+C). A window that opens on an `offline` row doesn't count it:
+  the transition happened before the window.
+- `noise_floor`: median over the window's readings (nulls and `0` excluded), one decimal; `clamped` is true when the
+  median is −120 (the firmware's clamp: "at or below"). `null` when there are no readings. `model_noise_floor_dbm` is
+  the computed floor the coverage model uses, for comparison.
+- `channel` is from counter deltas between consecutive rows **of the same uptime run** (a reboot resets the counters;
+  the pair across it is skipped). A pair counts only if `uptime_s` grew, no counter went down, and the airtime delta
+  is no larger than the uptime delta: bad counters are skipped, not turned into a `busy_pct` over 100. `hours` is the
+  device uptime those pairs cover. `busy_pct` = Δ(`rx_air_s` + `tx_air_s`) /
+  Δ`uptime_s` × 100, `tx_duty_pct` = Δ`tx_air_s` / Δ`uptime_s` × 100, one decimal; `rx_errors_per_h` =
+  Δ`recv_errors` per hour, over the pairs that have `recv_errors` (null on older firmware; `null` when no pair has
+  it, even if `busy_pct` is set). `rx_air_s` is estimated from parsed frames only, so `busy_pct` is a lower bound.
+  `channel` is `null` when no pair has the counters.
+- `error_flags` decodes the bitmask: 1 `event_queue_full`, 2 `cad_timeout`, 4 `start_rx_timeout`; unknown bits as
+  `bit_<n>` with n the bit index (value 8 → `bit_3`). From the newest non-null bitmask. Empty list when 0.
+- The API refuses (503) a document with an `id` that isn't 8 hex characters, a non-null `name` whose `role` isn't
+  `repeater` or `room`, a `location` off the 0.01° grid, a null `last_seen`,
+  a `last_seen` with seconds, a `status` other than `online`/`offline`, a negative count, or a percentage outside
+  0…100.
+- `/regions` lists `observers` when the document exists and is valid. Like `passes`, it doesn't count towards
+  `updated_at` (it changes with every status message, not with the mesh data).
 
 ### `GET /api/v1/regions/{region}/terrain.json`
 Metadata for the 3D map's elevation tiles. Source: the terrain job (`meshtwin-analytics terrain-tiles`, Console

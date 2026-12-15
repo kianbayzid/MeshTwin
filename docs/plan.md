@@ -143,10 +143,25 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
      - Also fixed: Grafana 13 showed no data because its plugin preinstall unregisters bundled datasources on a
        read-only root fs (`GF_PLUGINS_PREINSTALL_DISABLED=true`; `make smoke` now checks the datasource health).
      - Follow-ups: deploying with `regions={MCO}` only leaves the MCO analytics jobs failing (`NoReceptionsError`,
-       3 retries per run) and the SEA `MeshTwinSummaryStale` alerts firing; an empty region should skip cleanly.
+       3 retries per run) and the SEA `MeshTwinSummaryStale` alerts firing; an empty region should skip cleanly
+       (fixed in 31db9e8: no receptions is a skip, not a failure).
        A real reboot (reset button) is not yet tested.
-   - **Observer telemetry, Phase B (next):** measured noise floor into the coverage model (−120 as censored, "at or
+   - **Observer telemetry, Phase B (started 2026-12-14):** measured noise floor into the coverage model (−120 as censored, "at or
      below"), observer health in the console, channel-busy reading. Changes the API contract.
+     - Decided (user, 2026-12-14): the floor is **per observer**: only links an observer receives use its measured
+       median; the coverage raster keeps the computed floor (no one measured a handheld's noise; n = 1 observer
+       can't speak for a region). All three parts in this phase.
+     - Contract (`docs/api-contract.md`): residuals/surprising links gain `noise_floor_dbm` + `noise_floor_source`
+       (`measured` / `measured_clamped` / `model`); new `GET /regions/{region}/observers` from the topology job
+       (health, reboots, outages, noise floor, channel busy %, decoded error flags; `last_seen` to the minute).
+     - Order: analytics (read `observer_status`, floor in residuals, `observers.json`) ∥ API (endpoint + validation)
+       → verifier → merge `Backend` into `Frontend` → console panel → verifier. No platform change: the topology
+       CronJob already runs per region.
+     - Backend half: verifier PASS (2026-12-14; golangci-lint not run, not installed). Checked end to end: analytics
+       output from a constructed `observer_status` file served 200 by the real API binary. Open, not blocking: two
+       observers sharing an 8-hex prefix would get the same `id` (neither side checks); no API test pins
+       `rx_errors_per_h: null` with `busy_pct` set. With the default radio the model floor is −120.0 dBm, the same
+       as the firmware clamp, so `measured_clamped` changes nothing until the radio settings do.
 3. **City lookup.** Search a city in the console → its region code from a bundled airport list (no outside calls from
    the browser) → whether a feed carries that region → collection starts in the cluster (not from a public API button:
    the API stays read-only) → terrain fetched for the area → map once enough has been heard (hours, not instantly:
@@ -175,7 +190,8 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
      fingerprint). Element age is reported; TLE/OMM error grows ~1–3 km/day, so old elements are flagged.
      - Not in A: predicted SNR (needs each satellite's EIRP, **UNVERIFIED** per satellite), API/console, receive
        side. Tests use synthetic elements; no raw elements committed.
-   - **Satellite Phase B: passes in the API and console (started 2026-12-02).** Contract:
+   - **Satellite Phase B: passes in the API and console (done 2026-12-13).** Console: sidebar "Satellite passes"
+     (`docs/frontend.md`); no sky track, the contract serves only the peak azimuth. Contract:
      `GET /api/v1/regions/{region}/passes` (`docs/api-contract.md`). Order: contract (lead) → analytics writes the
      summary (`--region`, S3, station from env `STATION_LAT/LON`) ∥ API endpoint + validation → verifier → platform
      (a `passes` CronJob per region with a station; station from a Kubernetes Secret, never Helm values; OMM cache on

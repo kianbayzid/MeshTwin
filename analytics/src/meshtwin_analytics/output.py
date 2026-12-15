@@ -6,13 +6,14 @@ from typing import Any
 
 import pyarrow.parquet as pq
 
-from . import summaries
+from . import observers, summaries
 from .pipeline import TopologyRun
+from .propagation import Radio
 from .storage import output_fs
 
 
 def write_all(run: TopologyRun, out_root: str) -> list[str]:
-    """Writes internal Parquet results and the two API summaries. Returns the paths."""
+    """Writes internal Parquet results and the API summaries. Returns the paths."""
     fs, base = output_fs(out_root)
     end = datetime.fromtimestamp(run.to_us / 1_000_000, UTC)
     part = f"region={run.region}/date={end:%Y-%m-%d}/hour={end:%H}"
@@ -32,6 +33,7 @@ def write_all(run: TopologyRun, out_root: str) -> list[str]:
     docs = {
         "topology": summaries.topology_json(run),
         "resilience": summaries.resilience_json(run),
+        "observers": observers.observers_json(run, Radio().noise_floor_dbm),
     }
     return written + write_summaries(run.region, docs, out_root)
 

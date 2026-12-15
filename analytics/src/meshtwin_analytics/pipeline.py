@@ -85,6 +85,8 @@ class TopologyRun:
     cache_hits: int
     cache_misses: int
     timings_s: dict[str, float] = field(default_factory=dict)
+    # observer_status rows in the window per observer key (empty when the table is absent)
+    statuses: dict[str, list[load.StatusRow]] = field(default_factory=dict)
 
     @property
     def cache_hit_rate(self) -> float:
@@ -123,6 +125,7 @@ def run_topology(
     counts = load.counts(con, root, region, from_us, to_us)
     receptions = load.flood_receptions(con, root, region, from_us, to_us)
     adverts = load.latest_adverts(con, root, region, to_us - advert_lookback_us, to_us)
+    statuses = load.observer_status(con, root, region, from_us, to_us)
     timings["load"] = time.perf_counter() - t0
 
     t0 = time.perf_counter()
@@ -148,4 +151,5 @@ def run_topology(
         cache_hits=resolver.hits,
         cache_misses=resolver.misses,
         timings_s=timings,
+        statuses=statuses,
     )

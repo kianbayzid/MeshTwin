@@ -28,6 +28,7 @@ func contractExamples(t *testing.T) map[string]map[string]any {
 		"regions": "regions", "stats": "topology", "baseline": "resilience", "summary": "residuals",
 		"observed_but_predicted_impossible": "surprising", "params": "profiles", "candidates": "placement",
 		"grid": "coverage", "satellites": "passes", "encoding": "terrain", "ingest": "status",
+		"model_noise_floor_dbm": "observers",
 	}
 	out := map[string]map[string]any{}
 	for _, m := range regexp.MustCompile("(?s)```json\r?\n(.*?)```").FindAllStringSubmatch(string(doc), -1) {
@@ -110,7 +111,7 @@ func TestContractExamples(t *testing.T) {
 			continue
 		}
 		doc := storedForm(ex, name)
-		doc["meta"].(map[string]any)["region"] = "SEA" // the passes example is MCO; every file here is served as SEA
+		doc["meta"].(map[string]any)["region"] = "SEA" // the passes and observers examples are MCO; every file here is served as SEA
 		b, _ := json.Marshal(doc)
 		writeSummary(t, root, "SEA", name, string(b))
 	}
@@ -124,6 +125,7 @@ func TestContractExamples(t *testing.T) {
 		"placement":  "/api/v1/regions/SEA/placement",
 		"coverage":   "/api/v1/regions/SEA/coverage",
 		"passes":     "/api/v1/regions/SEA/passes",
+		"observers":  "/api/v1/regions/SEA/observers",
 		"terrain":    "/api/v1/regions/SEA/terrain.json",
 	} {
 		rec := get(t, h, url)

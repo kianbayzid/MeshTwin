@@ -30,6 +30,8 @@ class LinkEvidence:
     last_us: int | None = None
     snr: list[float] = field(default_factory=list)
     rssi: list[float] = field(default_factory=list)
+    # SNR samples per receiving observer: picks whose noise floor the prediction uses.
+    snr_by_observer: dict[str, int] = field(default_factory=dict)
 
     def add(self, p: float, rx_us: int) -> None:
         self.observations += p
@@ -66,6 +68,7 @@ def accumulate(receptions: Iterable[Reception], resolver: HopResolver) -> Eviden
             link = ev.links[pair]
             if r.snr_db is not None:
                 link.snr.append(r.snr_db)
+                link.snr_by_observer[r.observer] = link.snr_by_observer.get(r.observer, 0) + 1
             if r.rssi_dbm is not None:
                 link.rssi.append(r.rssi_dbm)
     return ev

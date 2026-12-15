@@ -31,6 +31,7 @@ sets how far back the node registry looks (see below). `--min-confidence 0.5` dr
 | `terrain_tiles.py` | Web Mercator tile math, Terrain-RGB encoding, rendering tiles from a `Terrain` |
 | `propagation.py` | `Radio` assumptions, `PropagationModel` interface, `FsplKnifeEdge` |
 | `compare.py` | residuals per measured link, surprising pairs, their JSON |
+| `observers.py` | observer telemetry: measured noise floor, receiver choice, health and channel load, `observers.json` |
 | `placement.py` | candidate grid cells, predicted new links, reachability gain, score, JSON |
 | `satellite.py` | satellite passes for one station: CelesTrak OMM fetch (cached 2 h), SGP4, TEME → Earth-fixed (GMST), az/el/range, pass finder, terrain horizon mask (`passes` command) |
 | `pipeline.py` / `cli.py` | wiring, timings, command line |
@@ -259,6 +260,14 @@ Longley-Rice) drops in without touching `compare.py`.
   both heard in the window, ≤ 30 km apart, predicted ≥ floor + 10 dB, with **no** inferred link at
   any confidence. Top 50 by predicted SNR.
 - Reasons are a fixed list of hypotheses to check, not a diagnosis.
+- **Receiver noise floor (Observer telemetry Phase B).** An observer measures SNR against the noise at
+  its own site, so a link it receives is predicted against that floor: the median of its
+  `observer_status.noise_floor_dbm` readings in the window (nulls and 0 = "not calibrated" left out).
+  A median of −120 is the firmware clamp ("at or below"), so it can only lower the floor:
+  `min(model, −120)`. No reading: the computed kTB + NF floor. The receiver is the observer end; if
+  both ends are observers, the one with more SNR samples on the link (tie: lower key). SNR is
+  received power − floor, so the model runs unchanged and `with_noise_floor` shifts its SNR 1:1.
+  The coverage raster keeps the computed floor (nobody measured a handheld's noise).
 
 **Privacy.** Ids and roles follow the topology rules. `distance_km` is measured between the
 **snapped** cell centres and rounded to 0.1 km, so it says nothing finer than the published grid

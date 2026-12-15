@@ -46,7 +46,8 @@ import (
 //   - meta.schema_version is 1 and meta.region matches the requested region;
 //   - meta.window is an object, except for terrain, where it is null;
 //   - terrain: see checkTerrain; profiles (shards): see checkProfiles;
-//     coverage: see checkCoverage; passes: see checkPasses.
+//     coverage: see checkCoverage; passes: see checkPasses; observers: see checkObservers;
+//   - noise_floor_source, when set, is measured, measured_clamped or model.
 //
 // Duplicate keys are not rejected: the decoder keeps the last one, that is the
 // value checked, and it is the only one re-encoded and served.
@@ -102,6 +103,11 @@ func validate(region, name string, data []byte) ([]byte, error) {
 	}
 	if name == "passes" {
 		if err := checkPasses(doc); err != nil {
+			return nil, err
+		}
+	}
+	if name == "observers" {
+		if err := checkObservers(doc); err != nil {
 			return nil, err
 		}
 	}
@@ -186,7 +192,8 @@ var (
 	intFields = []string{"degree", "observations", "samples", "nodes", "links", "receptions", "flood_receptions",
 		"observers", "unresolved_hops", "reachable_pairs", "reachable_pairs_lost", "nodes_cut_off", "rank",
 		"coverage_gain_nodes", "reachable_pairs_gained", "candidates_scored", "spofs_checked_top", "transmitters",
-		"live", "replay", "synthetic", "unknown"} // meta.data_sources row counts
+		"live", "replay", "synthetic", "unknown", // meta.data_sources row counts
+		"measured_floor_links", "reboots", "outages", "readings"}
 	unitFields = []string{"confidence", "score", "reachable_share", "reachable_share_after", "ambiguous_hop_share"}
 )
 
@@ -204,7 +211,10 @@ func number(v any) float64 {
 	return f
 }
 
-var roles = []string{"repeater", "companion", "room", "sensor", "unknown"}
+var (
+	roles             = []string{"repeater", "companion", "room", "sensor", "unknown"}
+	noiseFloorSources = []string{"measured", "measured_clamped", "model"}
+)
 
 func checkObject(path string, o map[string]any) error {
 	_, hasLat := o["lat"]
@@ -252,9 +262,15 @@ func checkObject(path string, o map[string]any) error {
 	if d, ok := o["distance_km"]; ok && d != nil && !maxDecimals(d, 1) {
 		return fmt.Errorf("%s.distance_km = %v has more than one decimal", path, d)
 	}
-	if role, ok := o["role"]; ok {
+	// An observer that never advertised has a null role (contract); everywhere else role is required.
+	if role, ok := o["role"]; ok && !(path == "observers[]" && role == nil) {
 		if s, _ := role.(string); !slices.Contains(roles, s) {
 			return fmt.Errorf("%s.role = %v is not one of %v", path, role, roles)
+		}
+	}
+	if src, ok := o["noise_floor_source"]; ok && src != nil {
+		if s, _ := src.(string); !slices.Contains(noiseFloorSources, s) {
+			return fmt.Errorf("%s.noise_floor_source = %v is not one of %v", path, src, noiseFloorSources)
 		}
 	}
 	// model.name is the propagation model's name and satellites[].name a
@@ -406,6 +422,54 @@ func checkPass(v any) error {
 	end, ok2 := timeOf(vis["end"])
 	if !ok1 || !ok2 || start.After(end) || start.Before(rise) || end.After(set) {
 		return fmt.Errorf("visible %v-%v: want start <= end inside [rise, set]", vis["start"], vis["end"])
+	}
+	return nil
+}
+
+// checkObservers checks the observers summary beyond its shape: full 8-hex
+// observer ids, a known status, last_seen to the minute (no device on/off
+// times to the second), non-negative counts and percentages in 0-100.
+// Locations are 0.01° cells and names only for repeaters and rooms (checkObject).
+func checkObservers(doc map[string]any) error {
+	list, ok := doc["observers"].([]any)
+	if !ok {
+		return errors.New("observers is missing or not a list")
+	}
+	for i, v := range list {
+		if err := checkObserver(v); err != nil {
+			return fmt.Errorf("observers[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func checkObserver(v any) error {
+	o, _ := v.(map[string]any)
+	if id, _ := o["id"].(string); len(id) != 8 || !nodeID(id) {
+		return fmt.Errorf("id = %v is not 8 hex characters", o["id"])
+	}
+	if s, _ := o["status"].(string); s != "online" && s != "offline" {
+		return fmt.Errorf("status = %v, want online or offline", o["status"])
+	}
+	if t, ok := timeOf(o["last_seen"]); !ok || !t.Truncate(time.Minute).Equal(t) {
+		return fmt.Errorf("last_seen = %v, want a time rounded down to the minute", o["last_seen"])
+	}
+	nf, _ := o["noise_floor"].(map[string]any)
+	ch, _ := o["channel"].(map[string]any)
+	for _, f := range []struct {
+		path   string
+		v      any
+		lo, hi float64
+	}{
+		{"reboots", o["reboots"], 0, math.Inf(1)},
+		{"outages", o["outages"], 0, math.Inf(1)},
+		{"noise_floor.readings", nf["readings"], 0, math.Inf(1)},
+		{"channel.busy_pct", ch["busy_pct"], 0, 100},
+		{"channel.tx_duty_pct", ch["tx_duty_pct"], 0, 100},
+	} {
+		if f.v != nil && !inRange(f.v, f.lo, f.hi) {
+			return fmt.Errorf("%s = %v, want %g to %g", f.path, f.v, f.lo, f.hi)
+		}
 	}
 	return nil
 }

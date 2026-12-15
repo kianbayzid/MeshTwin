@@ -5,7 +5,7 @@ Deygout for several ridges) without touching the comparison code.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 import numpy as np
@@ -106,6 +106,13 @@ class PropagationModel(Protocol):
     version: str
 
     def predict(self, a: Site, b: Site) -> LinkPrediction: ...
+
+
+def with_noise_floor(p: LinkPrediction, model_floor_dbm: float, floor_dbm: float) -> LinkPrediction:
+    """The same prediction against another receiver noise floor. SNR = received power - floor,
+    and the model predicted against model_floor_dbm, so the SNR shifts 1:1; the path is unchanged.
+    """
+    return replace(p, predicted_snr_db=p.predicted_snr_db + model_floor_dbm - floor_dbm)
 
 
 def fspl_db(distance_km: float, freq_mhz: float) -> float:
