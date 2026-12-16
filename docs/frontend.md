@@ -352,3 +352,26 @@ Also from the synthetic data: two repeaters sit at ~0 m (likely in Puget Sound; 
    depending on the day it runs.
 3. **Why no sky plot?** It would need the azimuth along the whole pass, and the API serves only the peak. Drawing a
    curve through rise, peak and set from guesses would show precision the data doesn't have.
+
+## Observers panel (Observer telemetry Phase B, 2026-12-16)
+- Sidebar section "Observers": every region's observers (`GET /regions/{r}/observers` for each region that lists it),
+  offline first. Each row: name (repeaters/rooms) or 8-hex id, region, "online · 2m ago" / "offline since 6h ago",
+  noise floor against the model ("−112 dBm, 8 dB above model"; "≤ −120 dBm, at the radio's limit" when clamped),
+  channel busy as "≥ 3.4%" (receive time counts parsed frames only: a lower bound), receive errors/h when the firmware
+  reports them, battery, uptime, reboots and outages in the window, decoded radio error flags. States are words.
+- Not tied to the map's region: a fresh observer's region has no packets, so no topology and no map, but has health.
+  Polled every minute; a region whose fetch fails drops out of the list instead of raising an error.
+- Link inspector: "Noise floor" row with the floor the prediction used and where it came from (measured, at the
+  −120 limit, or modelled). Only on documents that carry it.
+- Pure helpers in `src/observers.ts` (`collect`, `floorText`, `flagText`), checked by `scripts/check-observers.ts`.
+  The e2e test mocks `/regions` (adds MCO) and the observers response, because `api/testdata` has no `observers.json`
+  yet (follow-up for the API lane); everything else in it runs against the real API.
+
+## Interview questions (Observers panel)
+1. **Why show "≥ 3.4%" for channel busy instead of 3.4%?** The firmware counts receive airtime only for frames it
+   parsed; noise, collisions and other networks' traffic don't count. The number can only be too low, so the UI says so.
+2. **Why "≤ −120 dBm" instead of the number?** −120 is the firmware's clamp: the real floor is that or lower. Printing
+   "−120" would claim a measurement the radio can't make. With the default radio the model's own floor is −120.0, so a
+   clamped observer changes no prediction; only a noisier site does.
+3. **Why does the panel list observers from regions the map can't show?** An observer reports health before it hears
+   its first packet. Tying the panel to the map would hide exactly the observer you're setting up.

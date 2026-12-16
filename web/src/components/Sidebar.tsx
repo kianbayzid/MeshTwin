@@ -4,6 +4,8 @@ import type { Passes, RegionInfo } from '../api/types';
 import { CITIES } from '../map/cities';
 import { SNR_FLOOR, type Filters } from '../map/geojson';
 import type { Layers } from '../state';
+import type { RegionObserver } from '../observers';
+import { ObserverHealth } from './ObserverHealth';
 import { SatellitePasses } from './SatellitePasses';
 
 interface Props {
@@ -17,6 +19,7 @@ interface Props {
   data: Summaries | undefined;
   missing: Missing;
   passes: Passes | null; // a region's ground-station passes, independent of the map's region
+  observers: RegionObserver[]; // every region's, independent of the map's region
   now: number;
 }
 
@@ -64,7 +67,7 @@ const placeName = (code: string) => {
   return c ? `${c.name}, ${c.state} (${code})` : code;
 };
 
-export function Sidebar({ layers, setLayers, filters, setFilters, regions, area, onPick, data, missing, passes, now }: Props) {
+export function Sidebar({ layers, setLayers, filters, setFilters, regions, area, onPick, data, missing, passes, observers, now }: Props) {
   // A region still waiting for its first topology run stays pickable as a city, so you can fly there.
   const withData = new Set(regions.filter((r) => r.summaries.includes('topology')).map((r) => r.region));
   const set = <K extends keyof Layers>(k: K, v: Layers[K]) => setLayers({ ...layers, [k]: v });
@@ -140,6 +143,7 @@ export function Sidebar({ layers, setLayers, filters, setFilters, regions, area,
         </dl>
       </section>
 
+      {observers.length > 0 && <ObserverHealth list={observers} now={now} />}
       {passes && <SatellitePasses doc={passes} now={now} />}
     </aside>
   );

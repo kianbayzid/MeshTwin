@@ -91,7 +91,13 @@ export interface ResidualLink {
   fresnel_clearance: number;
   diffraction_loss_db: number;
   confidence: number;
+  noise_floor_dbm?: number; // the floor predicted_snr_db used; absent in documents from before Observer Phase B
+  noise_floor_source?: NoiseFloorSource;
 }
+
+// measured: the receiving observer's median reading; measured_clamped: at the firmware's -120 dBm limit, so
+// min(model, -120); model: no reading, the computed kTB + noise figure floor.
+export type NoiseFloorSource = 'measured' | 'measured_clamped' | 'model';
 
 export interface Residuals {
   meta: Meta;
@@ -101,6 +107,7 @@ export interface Residuals {
     median_abs_residual_db: number | null;
     rmse_db: number | null;
     bias_db: number | null;
+    measured_floor_links?: number;
   };
   links: ResidualLink[];
 }
@@ -247,4 +254,30 @@ export interface Passes {
     stale: boolean; // orbital elements over 72 h old: predictions drift km per day
     passes: SatPass[];
   }[];
+}
+
+// GET /regions/{region}/observers (Observer telemetry Phase B). Window ends at the newest status row.
+export interface ObserverHealth {
+  id: string;
+  role: Role | null; // null: never advertised
+  name: string | null; // repeaters and room servers only
+  location: GridLocation | null;
+  status: 'online' | 'offline';
+  last_seen: string; // to the minute
+  firmware_version: string | null;
+  radio: string | null; // "freq,bw,sf,cr" as sent
+  client_version: string | null;
+  battery_mv: number | null;
+  uptime_s: number | null;
+  reboots: number;
+  outages: number;
+  noise_floor: { median_dbm: number; clamped: boolean; readings: number } | null;
+  channel: { busy_pct: number | null; tx_duty_pct: number | null; rx_errors_per_h: number | null; hours: number } | null;
+  error_flags: string[] | null;
+}
+
+export interface Observers {
+  meta: Meta;
+  model_noise_floor_dbm: number;
+  observers: ObserverHealth[];
 }

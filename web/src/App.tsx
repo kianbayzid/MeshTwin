@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, loadSummaries, NO_DATA, type Missing, type Summaries } from './api/client';
 import type { IngestStatus, Passes, RegionInfo } from './api/types';
+import { collect, type RegionObserver } from './observers';
 import { Inspector } from './components/Inspector';
 import { Legend, ViewControls } from './components/MapOverlays';
 import { MapView } from './components/MapView';
@@ -56,6 +57,7 @@ export function App() {
   const [status, setStatus] = useState<{ ingest: IngestStatus | null; error: string | null }>({ ingest: null, error: null });
   const [now, setNow] = useState(Date.now());
   const [passes, setPasses] = useState<Passes | null>(null);
+  const [observers, setObservers] = useState<RegionObserver[]>([]);
   const [layers, setLayers] = useState<Layers>(initialLayers);
   const [filters, setFilters] = useState<Filters>({ minSnr: SNR_FLOOR, minConfidence: 0.5 });
   const mapFilters = useDebounced(filters, FILTER_DEBOUNCE_MS);
@@ -130,6 +132,16 @@ export function App() {
       .catch(() => setPasses(null)); // optional panel: hidden rather than an error
   }, PASSES_MS, [passRegion]);
 
+  // Observers from every region that has them: a fresh observer's region (no packets yet) has no map to show.
+  const obsRegions = regions.filter((r) => r.summaries.includes('observers')).map((r) => r.region).join(',');
+  usePoll(() => {
+    if (!obsRegions) return setObservers([]);
+    Promise.all(obsRegions.split(',').map((r) => api.observers(r)
+      .then((d) => ({ region: r, modelFloor: d.model_noise_floor_dbm, observers: d.observers }))
+      .catch(() => ({ region: r, modelFloor: 0, observers: [] })))) // optional panel: a failed region just drops out
+      .then((docs) => setObservers(collect(docs)));
+  }, REGIONS_MS, [obsRegions]);
+
   // A region with data loads it (the map fits to its network); any other city only moves the camera.
   const pick = (code: string) => {
     setArea(code);
@@ -149,7 +161,7 @@ export function App() {
     <div className="app">
       <StatusStrip status={status.ingest} statusError={status.error} meta={data?.topology.meta} region={region ?? null} now={now} />
       <Sidebar layers={layers} setLayers={setLayers} filters={filters} setFilters={setFilters}
-        regions={regions} area={area} onPick={pick} data={data} missing={loaded?.missing ?? {}} passes={passes} now={now} />
+        regions={regions} area={area} onPick={pick} data={data} missing={loaded?.missing ?? {}} passes={passes} observers={observers} now={now} />
       <main className="stage">
         {loaded && (
           <MapView key={region ?? 'us'} base={loaded.base} data={data ?? NO_DATA} layers={layers} filters={mapFilters} view={view}

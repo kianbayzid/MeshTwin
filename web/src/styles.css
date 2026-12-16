@@ -358,3 +358,6 @@ h3 { font-size: 14px; color: var(--ink-dim); margin-top: var(--s5); }
 .pass-name { font-weight: 600; overflow-wrap: anywhere; }
 .pass-detail { font-size: 13px; color: var(--ink-dim); }
 .pass-detail.warn { color: var(--amber); }
+.observers { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s4); font-size: 14px; }
+.observers li { display: grid; gap: var(--s2); }
+.observers .kv { font-size: 13px; }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, api, type Summaries } from '../api/client';
 import { linkKey, type Node, type ProfileResponse } from '../api/types';
 import { ago, db, int, pct } from '../format';
+import { SOURCE } from '../observers';
 import type { Selection } from '../state';
 import { ProfileChart } from './ProfileChart';
 
@@ -63,6 +64,9 @@ function LinkInspector({ data, a, b }: { data: Summaries; a: string; b: string }
           <dt>Fresnel clearance</dt>
           <dd className={`mono ${r.fresnel_clearance < 0 ? 'warn' : ''}`}>{r.fresnel_clearance.toFixed(2)} × F1<small>{r.fresnel_clearance < 0 ? 'ground or canopy blocks the path' : r.fresnel_clearance < 0.6 ? 'partly inside the Fresnel zone' : 'clear of the Fresnel zone'}</small></dd>
           <dt>Diffraction loss</dt><dd className="mono">{r.diffraction_loss_db.toFixed(1)} dB</dd>
+          {r.noise_floor_dbm != null && r.noise_floor_source && (
+            <><dt>Noise floor</dt><dd className="mono">{r.noise_floor_dbm.toFixed(0).replace('-', '−')} dBm<small>{SOURCE[r.noise_floor_source]}</small></dd></>
+          )}
         </>)}
         <dt>Last seen</dt><dd className="mono">{ago(link.last_seen)}</dd>
       </dl>

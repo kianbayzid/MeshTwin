@@ -1,5 +1,5 @@
 // Typed GETs against docs/api-contract.md. Same origin: Vite proxies /api in dev, the Go API serves both in prod.
-import type { ApiErrorBody, Coverage, Passes, Placement, ProfileResponse, RegionInfo, StatusResponse, Residuals, Resilience, Surprising, Topology } from './types';
+import type { ApiErrorBody, Coverage, Observers, Passes, Placement, ProfileResponse, RegionInfo, StatusResponse, Residuals, Resilience, Surprising, Topology } from './types';
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -39,6 +39,7 @@ export const api = {
   placement: (r: string, s?: AbortSignal) => get<Placement>(`${at(r)}/placement?top=${TOP_CANDIDATES}`, s),
   coverage: (r: string, s?: AbortSignal) => get<Coverage>(`${at(r)}/coverage`, s),
   passes: (r: string, s?: AbortSignal) => get<Passes>(`${at(r)}/passes`, s),
+  observers: (r: string, s?: AbortSignal) => get<Observers>(`${at(r)}/observers`, s),
   profile: (r: string, a: string, b: string, s?: AbortSignal) =>
     get<ProfileResponse>(`${at(r)}/links/${encodeURIComponent(a)}/${encodeURIComponent(b)}/profile`, s),
 };
