@@ -308,3 +308,23 @@ User's USB MeshCore radio (Orlando, `MCO`) → meshcore-packet-capture on the Wi
 - Element age at window end: 37–40 h. SGP4 error grows ~1–3 km/day from the epoch; passes are flagged stale past 72 h.
 - Mutation check by the verifier: azimuth convention, curvature, partial-pass flag, redirect and timeout handling
   each have a test that fails when that line is broken.
+
+## Observer telemetry, Phase B: measured noise floor + observer health (2026-12-16)
+
+No real MeshCore packet has been heard yet, so there are no real residuals to compare. The numbers below come from the
+verifier's end-to-end runs: the SEA 1-byte fixture plus a constructed `observer_status` file (two observers, 11 rows),
+through the real analytics CLI and the real API binary.
+
+| measure | value |
+|---|---|
+| model noise floor, default radio (kTB + 6 dB NF over 62.5 kHz) | −120.04 dBm, published as −120.0 |
+| user's radio, Phase A readings | −120 dBm on every reading: the firmware clamp |
+| links by floor source (constructed run) | 59 `model`, 13 `measured_clamped` (−120.0), 13 `measured` (−111.0); `measured_floor_links` 26 |
+| outputs other than `observers.json`, old vs new code, same input | 25 of 26 files identical (ignoring `generated_at`) |
+| region with status rows, no receptions | writes only `observers.json`; `/regions` lists `["observers"]`, `updated_at: null` |
+| console e2e | 9 passed (observers response mocked: `api/testdata` has no `observers.json` yet) |
+
+- **The finding:** with the default radio the computed floor already equals the firmware clamp, so a clamped observer
+  (the user's, today) changes no prediction. Only a site noisier than −120 dBm moves the residuals: there, a measured
+  −111 dBm floor lowers every predicted SNR on its links by 9 dB, which the model would otherwise blame on the path.
+- No timing: the new code is a few medians and deltas per observer; the fixtures carry no status rows to time it on.

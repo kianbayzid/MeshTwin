@@ -158,6 +158,26 @@ Because the outputs leak the input. Rise and set times to the second, against pu
 exact position, so many passes could be fitted back to the house. Snapping first costs about 0.1 seconds and 0.1
 degrees, and a test proves two points in one cell give byte-identical output.
 
+### Observer telemetry Phase B: measured noise floor, observer health
+**34. Why use the observer's measured noise floor in the prediction at all?**
+A radio reports SNR against the noise at its own site. If the site is noisy (a rooftop next to electronics), every
+link it hears looks worse, and a model with a textbook floor blames the terrain. Predicting with the same floor the
+radio measured makes the residual about the path again. It applies only to links that observer receives; the coverage
+map keeps the computed floor, because nobody measured the noise at a handheld in every cell.
+
+**35. Your radio's floor is −120 dBm and so is the model's. So the feature does nothing?**
+For that radio, today, yes, and I say so in the benchmarks. −120 is the firmware's clamp: the true floor is that or
+lower, so the honest use is "min(model, −120)", which equals the model with these radio settings. The feature matters
+at a noisy site, where a measured −111 dBm shifts every prediction on its links by 9 dB. Claiming an improvement the
+data can't show would be worse than shipping a feature that's neutral today.
+
+**36. The verifier passed the backend, and you still found a bug before building the UI. What was it?**
+The topology job's time window ended at the newest packet. My own observer hasn't heard a packet yet, so the job
+stopped early and never wrote its health summary: the panel would have been empty for exactly the radio I was setting
+up. The tests passed because they all had packets. Now health has its own window, ending at the newest status report,
+and a test covers a region with status but no packets. Lesson: test the state your real deployment is in, not just the
+fixture's.
+
 ## Part 2: Design choices as questions
 
 ### Languages and tools

@@ -69,6 +69,13 @@ between its two ends, the line of sight and the first Fresnel zone, with obstruc
 
 ![Link inspector: an 8.9 km link blocked by a ridge, with the model's numbers beside the measured ones](docs/media/console-link-profile.png)
 
+**Observer health.** Each observer's status reports (battery, uptime, noise floor, airtime, error flags) become a
+health panel: online or "offline since …", reboots, outages and how busy the channel is. Its measured noise floor
+feeds the predictions for the links it hears, so a noisy rooftop isn't blamed on the terrain.
+
+**Satellite passes.** SGP4 on public orbits predicts when LoRa satellites pass over a ground station, with the
+station's terrain horizon from the same elevation data; matches Skyfield within 0.7 s and 0.13°.
+
 **DDIL.** When object storage is down, the ingester spools Parquet files to a persistent volume (fsync, content-addressed) and
 drains them newest-first when it returns, optionally rate-capped for a thin link. `make chaos` cuts storage, flaps it, kills the
 ingester mid-outage and caps the drain, then checks every reception arrived: 4,337/4,337, no duplicates.

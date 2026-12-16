@@ -146,7 +146,7 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
        3 retries per run) and the SEA `MeshTwinSummaryStale` alerts firing; an empty region should skip cleanly
        (fixed in 31db9e8: no receptions is a skip, not a failure).
        A real reboot (reset button) is not yet tested.
-   - **Observer telemetry, Phase B (started 2026-12-14):** measured noise floor into the coverage model (−120 as censored, "at or
+   - **Observer telemetry, Phase B (done 2026-12-16, pending the user's review):** measured noise floor into the coverage model (−120 as censored, "at or
      below"), observer health in the console, channel-busy reading. Changes the API contract.
      - Decided (user, 2026-12-14): the floor is **per observer**: only links an observer receives use its measured
        median; the coverage raster keeps the computed floor (no one measured a handheld's noise; n = 1 observer
@@ -167,6 +167,13 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
        `observers.json` has its own window ending at the newest status row, and is the only file written for a region
        without receptions (`/regions` lists it with `updated_at: null`; the map ignores it). Every other output is
        byte-identical to before. Old bug, not fixed: explicit `--from/--to` with no `receptions` table exits 1.
+     - Console (2026-12-16, verifier PASS, on `Frontend`): sidebar "Observers" across all regions, offline first;
+       link inspector shows the floor a prediction used (`docs/frontend.md`). Numbers in `docs/benchmarks.md`,
+       questions 34–36 in `docs/interview-prep.md`.
+     - Follow-ups: a real `observers.json` in `api/testdata` (go lane) to replace the e2e mock; duplicate 8-hex ids
+       (analytics + API); `--from/--to` with no `receptions` table (analytics); the observers poll has no
+       AbortSignal, so a slow old response can briefly replace a newer list (web). Real residuals need a second
+       MeshCore node in range.
 3. **City lookup.** Search a city in the console → its region code from a bundled airport list (no outside calls from
    the browser) → whether a feed carries that region → collection starts in the cluster (not from a public API button:
    the API stays read-only) → terrain fetched for the area → map once enough has been heard (hours, not instantly:
