@@ -169,41 +169,25 @@ test('lists the ground station satellite passes', async ({ page }) => {
   await expect(rows.nth(1)).toContainText('hidden by terrain');
 });
 
-test('shows observer health from a region without packets', async ({ page }) => {
-  // shortcut: api/testdata has no observers.json yet, so this one response is mocked (contract example); replace
-  // with a real fixture from the API lane. MCO lists only `observers`, as a fresh live observer's region does.
-  await page.route('**/api/v1/regions', async (route) => {
-    const res = await route.fetch();
-    const body = (await res.json()) as { regions: unknown[] };
-    body.regions.push({ region: 'MCO', updated_at: null, nodes: null, links: null, summaries: ['observers'] });
-    await route.fulfill({ response: res, json: body });
-  });
-  await page.route('**/api/v1/regions/MCO/observers', (route) => route.fulfill({ json: {
-    meta: { schema_version: 1, region: 'MCO', generated_at: '2026-12-14T18:00:00Z',
-      window: { from: '2026-12-13T18:00:00Z', to: '2026-12-14T18:00:00Z' }, source: 'topology-job' },
-    model_noise_floor_dbm: -120.0,
-    observers: [
-      { id: '351FC1F9', role: 'companion', name: null, location: null, status: 'online', last_seen: '2026-12-14T17:58:00Z',
-        firmware_version: 'v1.11.0', radio: '910.525,62.5,7,5', client_version: 'meshcore-packet-capture/1.2.0',
-        battery_mv: 4012, uptime_s: 86400, reboots: 0, outages: 1,
-        noise_floor: { median_dbm: -112.0, clamped: false, readings: 288 },
-        channel: { busy_pct: 3.4, tx_duty_pct: 0.2, rx_errors_per_h: null, hours: 23.9 }, error_flags: ['cad_timeout'] },
-      { id: '9E10AA03', role: 'repeater', name: 'MCO-RPT-01', location: null, status: 'offline', last_seen: '2026-12-14T12:00:00Z',
-        firmware_version: null, radio: null, client_version: null, battery_mv: null, uptime_s: null, reboots: 1, outages: 2,
-        noise_floor: { median_dbm: -120.0, clamped: true, readings: 40 }, channel: null, error_flags: [] },
-    ],
-  } }));
-  await page.clock.install({ time: new Date('2026-12-14T18:00:00Z') });
+test('shows observer health', async ({ page }) => {
+  // api/testdata's observers.json is real analytics output; its newest status row is 2026-11-01 01:59 UTC.
+  // The installed clock keeps running, so pin 6 min later: "6m ago" survives ±30 s of page start-up, "60s ago" didn't.
+  await page.clock.install({ time: new Date('2026-11-01T02:05:00Z') });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Observers' })).toBeVisible();
   const rows = page.locator('.observers li');
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText('MCO-RPT-01'); // offline first
-  await expect(rows.nth(0)).toContainText('offline since 6h ago');
+  await expect(rows).toHaveCount(3);
+  // offline first, then by id
+  await expect(rows.nth(0)).toContainText('SEA-RPT-03');
+  await expect(rows.nth(0)).toContainText('offline since 6m ago');
   await expect(rows.nth(0)).toContainText('≤ −120 dBm');
-  await expect(rows.nth(1)).toContainText('351FC1F9');
-  await expect(rows.nth(1)).toContainText('−112 dBm, 8 dB above model');
-  await expect(rows.nth(1)).toContainText('≥ 3.4%');
-  await expect(rows.nth(1)).not.toContainText('Receive errors'); // null on older firmware: row left out
-  await expect(rows.nth(1)).toContainText('channel-activity timeout');
+  await expect(rows.nth(1)).toContainText('CC333333'); // never advertised: id, no name
+  await expect(rows.nth(1)).toContainText('offline since 2h ago');
+  await expect(rows.nth(1)).toContainText('no reading yet');
+  await expect(rows.nth(2)).toContainText('SEA-RPT-07');
+  await expect(rows.nth(2)).toContainText('online · 6m ago');
+  await expect(rows.nth(2)).toContainText('−111 dBm, 9 dB above model');
+  await expect(rows.nth(2)).toContainText('≥ 1.6%');
+  await expect(rows.nth(2)).not.toContainText('Receive errors'); // null on older firmware: row left out
+  await expect(rows.nth(2)).toContainText('channel-activity timeout, bit 3');
 });

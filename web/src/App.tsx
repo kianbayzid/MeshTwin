@@ -134,12 +134,15 @@ export function App() {
 
   // Observers from every region that has them: a fresh observer's region (no packets yet) has no map to show.
   const obsRegions = regions.filter((r) => r.summaries.includes('observers')).map((r) => r.region).join(',');
+  const obsAbort = useRef<AbortController | null>(null);
   usePoll(() => {
+    obsAbort.current?.abort(); // a slow older poll must not overwrite a newer list
     if (!obsRegions) return setObservers([]);
-    Promise.all(obsRegions.split(',').map((r) => api.observers(r)
+    const c = (obsAbort.current = new AbortController());
+    Promise.all(obsRegions.split(',').map((r) => api.observers(r, c.signal)
       .then((d) => ({ region: r, modelFloor: d.model_noise_floor_dbm, observers: d.observers }))
       .catch(() => ({ region: r, modelFloor: 0, observers: [] })))) // optional panel: a failed region just drops out
-      .then((docs) => setObservers(collect(docs)));
+      .then((docs) => c.signal.aborted || setObservers(collect(docs)));
   }, REGIONS_MS, [obsRegions]);
 
   // A region with data loads it (the map fits to its network); any other city only moves the camera.

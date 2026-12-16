@@ -364,8 +364,9 @@ Also from the synthetic data: two repeaters sit at ~0 m (likely in Puget Sound; 
 - Link inspector: "Noise floor" row with the floor the prediction used and where it came from (measured, at the
   −120 limit, or modelled). Only on documents that carry it.
 - Pure helpers in `src/observers.ts` (`collect`, `floorText`, `flagText`), checked by `scripts/check-observers.ts`.
-  The e2e test mocks `/regions` (adds MCO) and the observers response, because `api/testdata` has no `observers.json`
-  yet (follow-up for the API lane); everything else in it runs against the real API.
+  The e2e test runs against `api/testdata`'s `observers.json` (real analytics output, three observers: clamped,
+  never advertised, measured with a reboot), clock pinned 6 min after its newest row (minute-rounded text, so start-up time can't flake it). Each poll aborts the previous one, so a
+  slow older response can't overwrite a newer list.
 
 ## Interview questions (Observers panel)
 1. **Why show "≥ 3.4%" for channel busy instead of 3.4%?** The firmware counts receive airtime only for frames it
