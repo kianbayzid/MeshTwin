@@ -175,8 +175,9 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
      - Follow-ups done (2026-12-16, verifier PASS): real `observers.json` in `api/testdata` (analytics CLI output);
        an explicit `--from/--to` with no receptions table, or none for the region, writes nothing (or only
        `observers.json`) and exits 0 instead of crashing or writing an empty topology.
-     - Still open: the e2e test's observers mock → the real fixture, and an AbortSignal on the observers poll
-       (web, next on `Frontend`). Real residuals need a second MeshCore node in range.
+     - Web follow-ups done (2026-12-16, verifier PASS, on `Frontend`): the observers e2e test runs on the real
+       fixture (clock pinned so minute-rounded text can't flake: was 1 in 15, now 40/40); each observers poll aborts
+       the previous one. Real residuals need a second MeshCore node in range.
 3. **City lookup.** Search a city in the console → its region code from a bundled airport list (no outside calls from
    the browser) → whether a feed carries that region → collection starts in the cluster (not from a public API button:
    the API stays read-only) → terrain fetched for the area → map once enough has been heard (hours, not instantly:
