@@ -128,7 +128,7 @@ Query: `sort=residual|abs_residual|observations` (default `abs_residual`), `limi
 {
   "meta": {"schema_version": 1, "region": "SEA", "generated_at": "2026-11-09T03:00:00Z",
            "window": {"from": "2026-11-02T03:00:00Z", "to": "2026-11-09T03:00:00Z"}, "source": "propagation-job"},
-  "model": {"name": "fspl+knife-edge", "version": "1", "dem": "Copernicus GLO-30"},
+  "model": {"name": "fspl+deygout", "version": "2", "dem": "Copernicus GLO-30"},
   "summary": {"links": 198, "median_abs_residual_db": 4.1, "rmse_db": 6.3, "bias_db": -1.2,
               "measured_floor_links": 12},
   "links": [
@@ -190,7 +190,7 @@ The response keeps the stored orientation: `profile.a` is always index 0, whiche
 {
   "meta": {"schema_version": 1, "region": "SEA", "generated_at": "2026-11-09T03:00:00Z",
            "window": {"from": "2026-11-02T03:00:00Z", "to": "2026-11-09T03:00:00Z"}, "source": "propagation-job"},
-  "model": {"name": "fspl+knife-edge", "version": "1", "dem": "Copernicus GLO-30"},
+  "model": {"name": "fspl+deygout", "version": "2", "dem": "Copernicus GLO-30"},
   "params": {"freq_mhz": 910.525, "k_factor": 1.333, "grid_deg": 0.01},
   "profile": {
     "a": "351FC1F9", "b": "3491927B", "distance_km": 8.4,
@@ -238,7 +238,7 @@ Query: `top` (default 10, max 50).
 {
   "meta": {"schema_version": 1, "region": "SEA", "generated_at": "2026-11-09T04:00:00Z",
            "window": {"from": "2026-11-02T04:00:00Z", "to": "2026-11-09T04:00:00Z"}, "source": "placement-job"},
-  "method": {"grid_deg": 0.01, "candidates_scored": 1600, "antenna_height_m": 10, "model": "fspl+knife-edge v1",
+  "method": {"grid_deg": 0.01, "candidates_scored": 1600, "antenna_height_m": 10, "model": "fspl+deygout v2",
              "dem": "Copernicus GLO-30", "spofs_checked_top": 50},
   "candidates": [
     {"rank": 1, "location": {"lat": 47.68, "lon": -122.21, "grid_deg": 0.01},
@@ -262,7 +262,7 @@ repeater or room server. Source: the nightly placement job (Console Phase 7), on
 {
   "meta": {"schema_version": 1, "region": "SEA", "generated_at": "2026-11-12T02:17:00Z",
            "window": {"from": "2026-11-05T02:17:00Z", "to": "2026-11-12T02:17:00Z"}, "source": "placement-job"},
-  "method": {"grid_deg": 0.01, "model": "fspl+knife-edge v1", "dem": "Copernicus GLO-30",
+  "method": {"grid_deg": 0.01, "model": "fspl+deygout v2", "dem": "Copernicus GLO-30",
              "tx_height_m": 10, "rx_height_m": 2, "max_distance_km": 30, "snr_floor_db": -7.5, "transmitters": 37},
   "grid": {"north": 47.91, "west": -122.62, "rows": 1, "cols": 3},
   "snr_db": [-3.5, -2.0, null]

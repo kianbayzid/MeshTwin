@@ -14,10 +14,11 @@ from meshtwin_analytics.evaluate import load_truth
 from meshtwin_analytics.model import Node
 from meshtwin_analytics.pipeline import TopologyRun
 from meshtwin_analytics.propagation import (
-    FsplKnifeEdge,
+    FsplDeygout,
     PropagationModel,
     Radio,
     Site,
+    deygout_db,
     fspl_db,
     knife_edge_db,
 )
@@ -55,7 +56,7 @@ def _north(km: float, h: float) -> tuple[Site, Site]:
 
 
 def test_flat_short_path_is_clear() -> None:
-    p = FsplKnifeEdge(FlatTerrain(), RADIO).predict(*_north(2, 30))
+    p = FsplDeygout(FlatTerrain(), RADIO).predict(*_north(2, 30))
     assert p.distance_km == pytest.approx(2, rel=1e-3)
     assert p.line_of_sight
     assert p.diffraction_loss_db == 0
@@ -70,8 +71,8 @@ def test_ridge_blocks() -> None:
     lats = np.linspace(47.2, 46.9, 301)  # 0.001 deg rows, north first
     z = np.where(np.abs(lats - (47.0 + 5 / KM_PER_DEG_LAT)) < 0.002, 200.0, 0.0)
     grid = GridTerrain(np.repeat(z[:, None], 3, axis=1), 47.2, -122.001, 0.001, 0.001)
-    flat = FsplKnifeEdge(FlatTerrain(), RADIO).predict(*_north(10, 10))
-    ridge = FsplKnifeEdge(grid, RADIO).predict(*_north(10, 10))
+    flat = FsplDeygout(FlatTerrain(), RADIO).predict(*_north(10, 10))
+    ridge = FsplDeygout(grid, RADIO).predict(*_north(10, 10))
     assert not ridge.line_of_sight
     assert ridge.fresnel_clearance < 0
     assert ridge.diffraction_loss_db > 20
@@ -83,12 +84,75 @@ def test_ridge_blocks() -> None:
 def test_earth_bulge_blocks_long_low_path() -> None:
     # Bulge at the middle of 60 km: 30e3^2 / (2 * 4/3 * 6371e3) = 53 m, 51 m above the
     # 2 m antennas. First Fresnel radius there: sqrt(0.329 m * 15 km) = 70.3 m, so
-    # clearance = -0.725, v = 1.03, J(v) = 14.1 dB. (A knife edge under-states smooth-Earth
-    # loss; the single-edge shortcut in propagation.py.)
-    p = FsplKnifeEdge(FlatTerrain(), RADIO).predict(*_north(60, 2))
+    # clearance = -0.725, v = 1.03, J(v) = 14.1 dB: the main edge (the old single-edge result).
+    # Deygout adds a side edge on each 30 km half, at its quarter point (15 km from an end):
+    # sub-path bulge 15e3^2 / 16.99e6 = 13.24 m minus 1 m (the sub-ray rises from 2 m to 53 m,
+    # 27.5 m there, against a global bulge of 39.7 m), h = 12.24 m; v = h sqrt(2 * 30e3 /
+    # (0.329 * 15e3 * 15e3)) = 0.348, J = 9.04 dB. Total 14.1 + 2 * 9.04 = 32.2 dB.
+    p = FsplDeygout(FlatTerrain(), RADIO).predict(*_north(60, 2))
     assert not p.line_of_sight
     assert p.fresnel_clearance == pytest.approx(-0.725, abs=0.01)
-    assert p.diffraction_loss_db == pytest.approx(14.1, abs=0.1)
+    assert knife_edge_db(-math.sqrt(2) * p.fresnel_clearance) == pytest.approx(14.1, abs=0.1)
+    assert p.diffraction_loss_db == pytest.approx(32.2, abs=0.1)
+
+
+# --- Deygout on hand-made profiles (pure: x in metres, z effective heights) ---------------
+
+WAVELENGTH = 299_792_458.0 / (RADIO.freq_mhz * 1e6)
+X10 = np.linspace(0.0, 10_000.0, 11)  # 1 km steps over 10 km
+
+
+def _v(h: float, d1: float, d2: float) -> float:
+    """ITU-R P.526-16 Eq. (26)."""
+    return h * math.sqrt(2 * (d1 + d2) / (WAVELENGTH * d1 * d2))
+
+
+def test_deygout_flat_is_zero() -> None:
+    # 30 m masts over 10 km of flat ground: v = -1.48 at the midpoint, the path is clear. The
+    # ground at 4 km pokes above the ray from a mast to that midpoint (v = -0.52), which
+    # must not count: no main edge, no side edges.
+    z = np.zeros(11)
+    z[0] = z[-1] = 30.0
+    assert deygout_db(X10, z, WAVELENGTH) == 0
+
+
+def test_deygout_single_ridge_is_the_single_edge() -> None:
+    z = np.zeros(11)
+    z[0] = z[-1] = 10.0
+    z[4] = 100.0
+    # Sub-paths: the rays from 10 m to the 100 m top clear the flat ground: no side edges.
+    expected = knife_edge_db(_v(90.0, 4000.0, 6000.0))
+    assert expected > 20
+    assert deygout_db(X10, z, WAVELENGTH) == pytest.approx(expected)
+
+
+def test_deygout_two_ridges() -> None:
+    z = np.zeros(11)
+    z[0] = z[-1] = 10.0
+    z[3], z[7] = 100.0, 60.0
+    v_main = _v(90.0, 3000.0, 7000.0)  # 100 m ridge at 3 km: ray at 10 m
+    # Sub-path 3 km (100 m) -> 10 km (10 m): ray at 7 km is 100 - 90 * 4/7 = 48.57 m.
+    v_side = _v(60.0 - (100.0 - 90.0 * 4 / 7), 4000.0, 3000.0)
+    single = knife_edge_db(v_main)
+    total = deygout_db(X10, z, WAVELENGTH)
+    assert total > single
+    assert total == pytest.approx(single + knife_edge_db(v_side))
+
+
+def test_deygout_at_least_the_single_edge() -> None:
+    """The main edge is the max-v point, so Deygout >= J(v_max) on any profile."""
+    rng = np.random.default_rng(7)
+    for _ in range(200):
+        n = int(rng.integers(3, 60))
+        x = np.sort(rng.uniform(0, 30_000, n))
+        x[0] = 0.0
+        x = np.unique(x)
+        z = rng.uniform(0, 200, len(x))
+        d1, d2 = x[1:-1] - x[0], x[-1] - x[1:-1]
+        ray = z[0] + (z[-1] - z[0]) * d1 / (x[-1] - x[0])
+        v = (z[1:-1] - ray) * np.sqrt(2 * (d1 + d2) / (WAVELENGTH * d1 * d2))
+        v_max = float(v.max()) if len(v) else -math.inf
+        assert deygout_db(x, z, WAVELENGTH) >= knife_edge_db(v_max) - 1e-9
 
 
 def _plane(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
@@ -155,7 +219,7 @@ def test_observed_snr_matches_truth(run_hash1: TopologyRun) -> None:
         frozenset((lk["a"], lk["b"])): min(lk["snr_db"], RADIO_SNR_CLAMP_DB)
         for lk in load_truth(HASH1 / "truth.json")["links"]
     }
-    rows = compare.residuals(run_hash1, FsplKnifeEdge(FlatTerrain(), RADIO), RADIO)
+    rows = compare.residuals(run_hash1, FsplDeygout(FlatTerrain(), RADIO), RADIO)
     diffs = [
         abs(r.observed_snr_db - truth[key])
         for r in rows
@@ -166,7 +230,7 @@ def test_observed_snr_matches_truth(run_hash1: TopologyRun) -> None:
 
 
 def test_unseen_pairs_follow_the_rules(run_hash1: TopologyRun) -> None:
-    model: PropagationModel = FsplKnifeEdge(FlatTerrain(), RADIO)
+    model: PropagationModel = FsplDeygout(FlatTerrain(), RADIO)
     unseen = compare.unseen_strong(run_hash1, model, RADIO)
     assert 0 < len(unseen) <= compare.MAX_UNSEEN
     snrs = [u.prediction.predicted_snr_db for u in unseen]
@@ -201,7 +265,7 @@ def _hilly() -> GridTerrain:
 
 @pytest.mark.parametrize("km", [2, 10, 20])
 def test_geometry_is_what_predict_uses(km: float) -> None:
-    model = FsplKnifeEdge(_hilly(), RADIO)
+    model = FsplDeygout(_hilly(), RADIO)
     a, b = _north(km, 10)
     g, p = model.geometry(a, b), model.predict(a, b)
     assert (g.line_of_sight, g.fresnel_clearance, g.diffraction_loss_db) == (
@@ -217,7 +281,7 @@ def test_geometry_is_what_predict_uses(km: float) -> None:
 
 
 def test_profile_reproduces_predict_on_the_snapped_sites() -> None:
-    model = FsplKnifeEdge(_hilly(), RADIO)
+    model = FsplDeygout(_hilly(), RADIO)
     a, b = (
         Node("aa" * 32, "repeater", lat=47.004, lon=-122.0),
         Node("bb" * 32, lat=47.1, lon=-122.0),
@@ -244,7 +308,7 @@ def test_profile_reproduces_predict_on_the_snapped_sites() -> None:
 def test_profile_never_uses_exact_positions() -> None:
     """Privacy: nodes at different exact positions inside the same two cells publish the
     identical profile, although their exact paths have different ground under them."""
-    model = FsplKnifeEdge(_hilly(), RADIO)
+    model = FsplDeygout(_hilly(), RADIO)
     exact1 = Site(47.0012, -121.9961, 2), Site(47.0988, -122.0049, 2)
     exact2 = Site(46.9951, -122.0043, 2), Site(47.1032, -121.9953, 2)
 
@@ -260,7 +324,7 @@ def test_profile_never_uses_exact_positions() -> None:
 
 
 def test_no_profile_for_same_cell_or_unlocated() -> None:
-    model = FsplKnifeEdge(FlatTerrain(), RADIO)
+    model = FsplDeygout(FlatTerrain(), RADIO)
     a = Node("aa" * 32, lat=47.0012, lon=-122.0)
     assert compare.profile(model, a, Node("bb" * 32, lat=47.0031, lon=-122.004), RADIO) is None
     assert compare.profile(model, a, Node("bb" * 32), RADIO) is None

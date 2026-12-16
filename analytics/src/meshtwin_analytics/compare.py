@@ -20,7 +20,7 @@ from .observers import MODEL, NoiseFloor, link_floor, measured_floors
 from .pipeline import TopologyRun
 from .propagation import (
     K_FACTOR,
-    FsplKnifeEdge,
+    FsplDeygout,
     LinkPrediction,
     PropagationModel,
     Radio,
@@ -147,7 +147,7 @@ def public_site(node: Node, radio: Radio) -> Site | None:
     return None if c is None else Site(c["lat"], c["lon"], radio.antenna_height_m(node.role))
 
 
-def profile(model: FsplKnifeEdge, a: Node, b: Node, radio: Radio) -> dict[str, Any] | None:
+def profile(model: FsplDeygout, a: Node, b: Node, radio: Radio) -> dict[str, Any] | None:
     """The terrain profile a -> b between the two snapped cells (docs/api-contract.md), or
     None when either end is unlocated or both share a cell.
 
@@ -174,7 +174,7 @@ def profile(model: FsplKnifeEdge, a: Node, b: Node, radio: Radio) -> dict[str, A
     }
 
 
-def profiles(run: TopologyRun, model: FsplKnifeEdge, radio: Radio) -> list[dict[str, Any]]:
+def profiles(run: TopologyRun, model: FsplDeygout, radio: Radio) -> list[dict[str, Any]]:
     """A profile for every exported topology link (a < b, sorted) with a located end in each
     of two different cells."""
     out = []

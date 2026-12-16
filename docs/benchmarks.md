@@ -328,3 +328,35 @@ through the real analytics CLI and the real API binary.
   (the user's, today) changes no prediction. Only a site noisier than −120 dBm moves the residuals: there, a measured
   −111 dBm floor lowers every predicted SNR on its links by 9 dB, which the model would otherwise blame on the path.
 - No timing: the new code is a few medians and deltas per observer; the fixtures carry no status rows to time it on.
+
+## Multi-ridge terrain model: Deygout (2026-12-16)
+
+Same input both ways: fixture `testdata/parquet/sea-seed1-2h-hash1`, SEA, GLO-30 tiles N47 W123 + N47 W122, Windows
+host, one process. The old model is the same code with the diffraction step swapped for the single worst edge, runs
+alternated.
+
+| step | single edge (profiles/s) | Deygout (profiles/s) | change |
+|---|---|---|---|
+| propagation, 410 profiles, 3 runs | 5,466 / 6,342 / 6,256 | 4,365 / 5,463 / 4,893 | ~15–20 % slower |
+| placement, 94,260 profiles, 2 runs | 6,921 / 6,612 | 5,846 / 5,757 | ~14 % slower |
+| coverage, 39,421 profiles, 2 runs | 8,354 / 7,509 | 6,684 / 6,139 | ~19 % slower |
+
+| SEA, 85 links with observed SNR | single edge | Deygout |
+|---|---|---|
+| links whose diffraction loss changed | | 79 of 85, never lower |
+| extra loss on changed links | | median +13.2, mean +15.5, max +44.7 dB |
+| residual mean (bias) | −14.87 dB | −0.43 dB |
+| residual median | −14.56 dB | −0.35 dB |
+| median absolute residual | 14.56 dB | 14.98 dB |
+| RMSE | 19.10 dB | 21.97 dB |
+| observed but predicted impossible | 1 | 19 |
+| predicted strong, never seen | 50 (the cap) | 27 |
+| coverage cells at or above the floor | 100 % | 94.5 % |
+
+- **Read the bias with care.** The synthetic generator uses log-distance loss (exponent 7.5) and no terrain, so a bias
+  near zero is a coincidence of two models, not evidence that Deygout is right. The wider spread and the 19
+  "impossible" links fit Deygout's known overestimate on a surface model (tree canopy and flat-topped ridges read as
+  several close edges). Only a real capture settles it.
+- Smooth Earth, 60 km, 2 m antennas: 14.1 dB with one edge, 32.2 dB with Deygout (the bulge on each half becomes a
+  side edge). Knife edges fit a smooth bulge poorly either way; P.526's spherical-Earth method is the right tool there.
+- Placement's top pick moves (47.52/−122.10 → 47.46/−122.28); pairs gained are the same, 1,674.

@@ -42,7 +42,7 @@ Before reading a community's feed, check that the broker's terms allow third-par
 - **Access:** AWS Open Data, no account: `https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N47_00_W123_00_DEM/Copernicus_DSM_COG_10_N47_00_W123_00_DEM.tif`
   (tile named by its SW corner; COG, DEFLATE + floating-point predictor, float32, 3600×3600, EGM2008 heights; no nodata tag, ocean has no tile → 0 m).
   `meshtwin-analytics fetch-dem` downloads into a local cache. **Tiles are never committed.**
-- **It is a surface model (DSM):** tree and building tops are included, so in forested Seattle the knife-edge model over-predicts blockage.
+- **It is a surface model (DSM):** tree and building tops are included, so in forested Seattle the diffraction model over-predicts blockage (more so with Deygout, which can count a canopy edge several times).
 - **Required attribution** (Art. 6b, adapted data, plus the 6c disclaimer), shown in the README and on the map:
   > produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
   > The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.

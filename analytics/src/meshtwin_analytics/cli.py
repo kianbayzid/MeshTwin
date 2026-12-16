@@ -32,7 +32,7 @@ from .pipeline import (
     run_topology,
     status_window,
 )
-from .propagation import FsplKnifeEdge, Radio, fspl_db
+from .propagation import FsplDeygout, Radio, fspl_db
 from .storage import output_fs
 from .terrain import FlatTerrain, Terrain, fetch_glo30, load_glo30, missing_tiles
 
@@ -261,7 +261,7 @@ def _propagation(run: TopologyRun, dem_dir: Path | None, out: str) -> dict[str, 
 
     t0 = time.perf_counter()
     radio = Radio()
-    model = FsplKnifeEdge(terrain, radio)
+    model = FsplDeygout(terrain, radio)
     rows = compare.residuals(run, model, radio)
     unseen = compare.unseen_strong(run, model, radio)
     t_model = time.perf_counter() - t0
@@ -313,7 +313,7 @@ def _placement(run: TopologyRun, dem_dir: Path | None, out: str) -> dict[str, An
 
     t0 = time.perf_counter()
     radio = Radio()
-    model = FsplKnifeEdge(terrain, radio)
+    model = FsplDeygout(terrain, radio)
     sites = {k: s for k in run.graph.nodes if (s := compare.site(run.nodes[k], radio)) is not None}
     cells = placement.grid_cells(_located(run))
     if dem != FLAT:  # flat terrain is all 0 m: it would read every cell as water
@@ -333,7 +333,7 @@ def _placement(run: TopologyRun, dem_dir: Path | None, out: str) -> dict[str, An
 
     # Coverage: every grid cell, water included. Its own model instance, so its own counter.
     t0 = time.perf_counter()
-    cov_model = FsplKnifeEdge(terrain, radio)
+    cov_model = FsplDeygout(terrain, radio)
     tx = [
         (n.lat, n.lon)
         for k in run.graph.nodes

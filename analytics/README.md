@@ -29,7 +29,7 @@ sets how far back the node registry looks (see below). `--min-confidence 0.5` dr
 | `evaluate.py` | scoring against `truth.json` |
 | `terrain.py` | `Terrain` interface: flat, grid (bilinear), Copernicus GLO-30 tiles + download |
 | `terrain_tiles.py` | Web Mercator tile math, Terrain-RGB encoding, rendering tiles from a `Terrain` |
-| `propagation.py` | `Radio` assumptions, `PropagationModel` interface, `FsplKnifeEdge` |
+| `propagation.py` | `Radio` assumptions, `PropagationModel` interface, `FsplDeygout` |
 | `compare.py` | residuals per measured link, surprising pairs, their JSON |
 | `observers.py` | observer telemetry: measured noise floor, receiver choice, health and channel load, `observers.json` |
 | `placement.py` | candidate grid cells, predicted new links, reachability gain, score, JSON |
@@ -232,14 +232,19 @@ For each pair of sites:
 3. **Clearance.** At every point: how far the ground is below the ray, divided by the radius of the
    first Fresnel zone `sqrt(λ·d1·d2/d)`. `fresnel_clearance` is the minimum (negative = blocked);
    `line_of_sight` = no point above the ray. 0.6 or more is the classic "clear" rule.
-4. **One knife edge.** The worst point becomes a knife edge with
-   `v = h·sqrt(2(d1+d2)/(λ·d1·d2))` (P.526-16 Eq. 26; equal to `−√2 × clearance`), and loss
+4. **Deygout, three edges.** Each point gets
+   `v = h·sqrt(2(d1+d2)/(λ·d1·d2))` (P.526-16 Eq. 26; equal to `−√2 × clearance`), and an edge costs
    `J(v) = 6.9 + 20·log10(sqrt((v−0.1)²+1) + v − 0.1)` for v > −0.78, else 0 (Eq. 31). J(0) = 6 dB:
-   an edge exactly on the ray halves the field.
-5. **Link budget.** `path loss = FSPL + J`, `FSPL = 20·log10(d_km) + 20·log10(f_MHz) + 32.44`,
+   an edge exactly on the ray halves the field. The point with the largest v is the **main edge**; if
+   it costs anything, the same search runs on each side (antenna to the main edge's top), and the
+   loss is `J(main) + J(side A) + J(side B)` (J. Deygout, IEEE Trans. Antennas Propag. 14(4), 1966).
+   Sub-paths use straight rays between `ground + bulge` heights: the bulge is a parabola, so that is
+   exactly each sub-path's own bulge. We stop at three edges because Deygout overestimates the loss
+   when edges are close (a flat-topped ridge reads as two edges), more so with each level.
+5. **Link budget.** `path loss = FSPL + diffraction`, `FSPL = 20·log10(d_km) + 20·log10(f_MHz) + 32.44`,
    `predicted SNR = TX + gains − path loss − noise floor`, noise floor = `−174 + 10·log10(BW) + NF`.
 
-The model is behind `PropagationModel.predict(a: Site, b: Site)`, so a better one (Deygout,
+The model is behind `PropagationModel.predict(a: Site, b: Site)`, so a better one (e.g.
 Longley-Rice) drops in without touching `compare.py`.
 
 | assumption | value | source |
@@ -277,8 +282,9 @@ up to a few dB on short links; recovering a point from it would need the model, 
 several links to that node), accepted.
 
 ### Limitations
-- **One edge.** Several ridges in a row are under-counted (predicted too strong); Deygout is the
-  upgrade. A knife edge also under-states smooth-Earth loss (60 km at 2 m: 14 dB).
+- **Three edges at most.** A fourth ridge is ignored (too strong); two edges close together, or a
+  flat-topped ridge, are over-counted (too weak). Smooth Earth is approximated by three edges
+  (60 km at 2 m: 14.1 + 2 × 9.0 = 32.2 dB).
 - **No clutter.** No buildings or vegetation loss beyond what the DEM contains.
 - **The DEM is a surface model (DSM):** it includes tree and roof tops in places, so in forested
   Seattle it over-predicts blockage for antennas below the canopy.
@@ -352,7 +358,7 @@ or `"flat (no DEM)"`) and `spofs_checked_top` (50).
   (Lake Washington, ~6 m), a freeway or a park all pass. A real site needs a roof, power and an owner.
 - **Candidates are rooftop-agnostic grid cells**: ground at the cell centre + 10 m, whatever the
   real building or hill top within the 1 km cell offers.
-- **The model is optimistic** (one knife edge, no clutter; Phase 4 bias −15 dB with the DEM,
+- **The model is optimistic** (knife edges, no clutter; Phase 4 bias −15 dB with the DEM,
   −30 dB flat on the fixture). On this fixture the best cells reach 70+ of 73 located nodes, so many
   cells tie on pairs gained and the ranking is decided by SPOFs removed and the position tie-break.
   The 5 dB margin helps a little; calibrating the model on residuals is the real fix.

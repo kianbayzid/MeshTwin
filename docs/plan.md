@@ -69,7 +69,7 @@
 ## Phase 4: done (2026-11-08), pending the user's review
 - protocol-researcher: US preset (910.525 MHz / 62.5 kHz / SF7 / CR5), TX 22 dBm, SX1262 floors, P.526-16 equations, Copernicus licence + attribution, 3DEP fallback.
 - analytics-engineer: `terrain.py` (GLO-30 reader via tifffile + imagecodecs, `fetch-dem`), `propagation.py` (FSPL + single knife-edge behind `PropagationModel`), `compare.py` (`residuals.json`, `surprising.json`).
-- Follow-ups: SNR saturation near +14 dB inflates residuals on strong links; "never seen" list hits its cap (margin to tune on real data); Deygout or P.526 §4.5 Bullington for multiple ridges; generator CR5 comment (go lane).
+- Follow-ups: SNR saturation near +14 dB inflates residuals on strong links; "never seen" list hits its cap (margin to tune on real data); ~~Deygout or P.526 §4.5 Bullington for multiple ridges~~ (Deygout, done 2026-12-16, see the end of this file); generator CR5 comment (go lane).
 
 ## Phase 5: done (2026-11-09), pending the user's review
 - analytics-engineer: `placement.py` + `placement` CLI (0.01° candidate cells, new links via the `PropagationModel`, relay-aware gain, SPOFs removed for the top 50). Contract gained `method.dem`, `method.spofs_checked_top`.
@@ -214,3 +214,11 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
      a small PVC; `backoffLimit: 0` so a CelesTrak error is never retried; stale alert at 2× schedule) → verifier →
      merge into `Frontend` → console (next-pass list + sky track) → verifier. Default satellite list from
      protocol-researcher (active LoRa satellites, cited in `docs/data-sources.md`).
+5. **Multi-ridge terrain model (done 2026-12-16, verifier PASS, pending the user's review).** Phase 4 follow-up.
+   analytics-engineer: `FsplDeygout` (`fspl+deygout` v2) replaces the single knife edge. Deygout with three edges at
+   most: the main edge (the old single-edge loss, unchanged) plus the dominant edge on each side of it. Bullington was
+   rejected: its one equivalent edge is optimistic too, which is the problem being fixed. Contract shape unchanged; the
+   model name is free text. Result on SEA (`docs/benchmarks.md`): bias −14.9 → −0.4 dB but RMSE 19.1 → 22.0 dB and
+   19 observed links now predicted impossible. The synthetic generator has no terrain, so neither number validates
+   the model; a real capture does. Follow-ups: API fixtures and `docs/frontend.md` still name `fspl+knife-edge v1`
+   (examples only; regenerate fixtures with the next SEA demo rebuild; frontend.md on `Frontend`).

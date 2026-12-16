@@ -22,7 +22,7 @@ from .terrain import Terrain
 SOURCE = "placement-job"
 MAX_LINK_DISTANCE_KM = 30.0
 # A new link needs this much SNR above the demodulation floor: a fade margin for a real
-# link, and because the model is optimistic (one knife edge, no clutter).
+# link, and because the model is optimistic (knife edges, no clutter).
 LINK_MARGIN_DB = 5.0
 # shortcut: elevation <= 0.5 m is taken as open water (Puget Sound); lakes above sea level
 # (Lake Washington, ~6 m) pass. A land-cover mask is the upgrade.

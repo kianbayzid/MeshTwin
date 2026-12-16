@@ -25,3 +25,6 @@ testdata/recorded/raw/
 
 # Claude Code: personal, machine-local settings (the shared .claude/ is committed)
 .claude/settings.local.json
+
+# Personal interview notes: kept local, never committed
+docs/interview-prep.md

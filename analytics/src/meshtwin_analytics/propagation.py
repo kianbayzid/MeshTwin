@@ -1,7 +1,7 @@
-"""Point-to-point link prediction: free-space loss plus one knife edge over a terrain profile.
+"""Point-to-point link prediction: free-space loss plus Deygout knife edges over a terrain profile.
 
-The model sits behind `PropagationModel` so it can be swapped (e.g. Longley-Rice, or
-Deygout for several ridges) without touching the comparison code.
+The model sits behind `PropagationModel` so it can be swapped (e.g. Longley-Rice) without
+touching the comparison code.
 """
 
 import math
@@ -90,7 +90,7 @@ class LinkPrediction:
 
 @dataclass(frozen=True)
 class PathGeometry:
-    """One path's terrain profile (n samples, a at index 0) and its knife-edge result."""
+    """One path's terrain profile (n samples, a at index 0) and its diffraction result."""
 
     distance_km: float
     ground_m: Array
@@ -127,15 +127,52 @@ def knife_edge_db(v: float) -> float:
     return 6.9 + 20 * math.log10(math.sqrt((v - 0.1) ** 2 + 1) + v - 0.1)
 
 
-class FsplKnifeEdge:
-    """Free-space loss plus the single worst knife edge on the terrain profile.
+def _max_v(x: Array, z: Array, wavelength: float, i: int, j: int) -> tuple[int, float]:
+    """The interior point of [i, j] with the largest v against the straight ray z[i] -> z[j].
 
-    shortcut: only the dominant edge counts, so a path over several ridges is predicted
-    too strong; Deygout (recurse on each side of the main edge) is the upgrade.
+    ITU-R P.526-16 Eq. (26): v = h sqrt(2 (d1 + d2) / (lambda d1 d2)). (-1, -inf) if none.
     """
+    if j - i < 2:
+        return -1, -math.inf
+    d1 = x[i + 1 : j] - x[i]
+    d2 = x[j] - x[i + 1 : j]
+    ray = z[i] + (z[j] - z[i]) * d1 / (x[j] - x[i])
+    v = (z[i + 1 : j] - ray) * np.sqrt(2 * (d1 + d2) / (wavelength * d1 * d2))
+    k = int(np.argmax(v))
+    return i + 1 + k, float(v[k])
 
-    name = "fspl+knife-edge"
-    version = "1"
+
+def deygout_db(x: Array, z: Array, wavelength: float) -> float:
+    """Diffraction loss over a profile by Deygout's method, limited to three edges.
+
+    x: distance from the first terminal (m), increasing. z: effective heights (m): the
+    terminals at both ends (ground + antenna), obstacles in between (ground + Earth bulge).
+    The main edge is the point with the largest v on the full path; then, on each side, the
+    point with the largest v on the sub-path from the terminal to the main edge's top. The
+    total is J(main) + J(side 1) + J(side 2); a side with v <= -0.78 adds 0 (J's cut-off).
+    J. Deygout, "Multiple knife-edge diffraction of microwaves", IEEE Trans. Antennas
+    Propag., vol. 14, no. 4, pp. 480-489, 1966.
+
+    Deygout overestimates the loss when edges are close together (a flat-topped ridge reads
+    as two edges), and the error grows with each level of recursion: that is why we stop at
+    three edges.
+    """
+    last = len(z) - 1
+    main, v = _max_v(x, z, wavelength, 0, last)
+    # Nothing in the way, no side edges: points under a clear ray can still poke above the
+    # lower terminal-to-main-point sub-ray, and that is not an obstruction.
+    if v <= -0.78:
+        return 0.0
+    side_a = _max_v(x, z, wavelength, 0, main)[1]
+    side_b = _max_v(x, z, wavelength, main, last)[1]
+    return knife_edge_db(v) + knife_edge_db(side_a) + knife_edge_db(side_b)
+
+
+class FsplDeygout:
+    """Free-space loss plus Deygout diffraction: the main edge and one edge on each side."""
+
+    name = "fspl+deygout"
+    version = "2"
 
     def __init__(self, terrain: Terrain, radio: Radio) -> None:
         self.terrain = terrain
@@ -143,7 +180,7 @@ class FsplKnifeEdge:
         self.profiles = 0  # predictions made, for the profiles/second benchmark
 
     def geometry(self, a: Site, b: Site, max_points: int = MAX_PROFILE_POINTS) -> PathGeometry:
-        """The terrain profile from a to b and its knife-edge result.
+        """The terrain profile from a to b and its diffraction result.
 
         The one source of path geometry: `predict` and the published profiles
         (compare.profile) both call it, so the chart and the model cannot drift apart.
@@ -166,8 +203,11 @@ class FsplKnifeEdge:
         # Interior points only: the endpoints are the antennas themselves.
         h = (ground + bulge - ray)[1:-1]  # obstacle height above the ray (> 0 blocks)
         worst = float(np.min(-h / fresnel_r1[1:-1]))
-        # ITU-R P.526-16 Eq. (26): v = h sqrt(2 (d1 + d2) / (lambda d1 d2)) = sqrt(2) h / r1,
-        # so the point with the largest v is the one with the smallest Fresnel clearance.
+        # Deygout's sub-paths draw straight rays between effective heights ground + bulge. The
+        # bulge is a parabola in distance, so over any sub-segment [x1, x2] the global bulge
+        # minus its chord is (x - x1)(x2 - x) / (2kR): exactly that sub-path's own bulge.
+        z = ground + bulge
+        z[0], z[-1] = start, end
         return PathGeometry(
             distance_km=d_km,
             ground_m=ground,
@@ -175,7 +215,7 @@ class FsplKnifeEdge:
             fresnel_r1_m=fresnel_r1,
             line_of_sight=bool(np.all(h <= 0)),
             fresnel_clearance=worst,
-            diffraction_loss_db=knife_edge_db(-math.sqrt(2) * worst),
+            diffraction_loss_db=deygout_db(d1, z, wavelength),
         )
 
     def predict(self, a: Site, b: Site) -> LinkPrediction:

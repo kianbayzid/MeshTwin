@@ -34,7 +34,7 @@ from meshtwin_analytics.observers import (
     receiver,
 )
 from meshtwin_analytics.pipeline import TopologyRun
-from meshtwin_analytics.propagation import FsplKnifeEdge, LinkPrediction, Radio, with_noise_floor
+from meshtwin_analytics.propagation import FsplDeygout, LinkPrediction, Radio, with_noise_floor
 from meshtwin_analytics.storage import connect
 from meshtwin_analytics.summaries import rfc3339
 from meshtwin_analytics.terrain import FlatTerrain
@@ -105,7 +105,7 @@ def _status_run(run: TopologyRun, readings: list[int | None]) -> TopologyRun:
 def test_residuals_use_receiver_floor(
     run_hash1: TopologyRun, readings: list[int | None], floor: float, source: str
 ) -> None:
-    model = FsplKnifeEdge(FlatTerrain(), Radio())
+    model = FsplDeygout(FlatTerrain(), Radio())
     base = {(r.a, r.b): r for r in compare.residuals(run_hash1, model, Radio())}
     assert all(r.noise_floor_source == MODEL for r in base.values())  # fixtures: no status table
 

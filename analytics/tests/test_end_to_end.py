@@ -161,7 +161,7 @@ def test_residual_summary(out_dir: Path) -> None:
     res = [lk["residual_db"] for lk in doc["links"]]
     assert doc["summary"]["links"] == len(res) > 0
     assert [abs(r) for r in res] == sorted((abs(r) for r in res), reverse=True)
-    assert doc["model"] == {"name": "fspl+knife-edge", "version": "1", "dem": "flat (no DEM)"}
+    assert doc["model"] == {"name": "fspl+deygout", "version": "2", "dem": "flat (no DEM)"}
     assert all(lk["confidence"] >= 0.5 for lk in doc["links"])
     # No observer_status in the fixtures: every link keeps the computed floor.
     assert doc["summary"]["measured_floor_links"] == 0
@@ -257,7 +257,7 @@ def test_placement(out_dir: Path) -> None:
     cands = doc["candidates"]
     assert 0 < len(cands) <= 50
     assert doc["method"]["candidates_scored"] >= len(cands)
-    assert doc["method"]["model"] == "fspl+knife-edge v1"
+    assert doc["method"]["model"] == "fspl+deygout v2"
     assert [c["rank"] for c in cands] == list(range(1, len(cands) + 1))
     scores = [c["score"] for c in cands]
     assert scores == sorted(scores, reverse=True)
@@ -276,7 +276,7 @@ def test_coverage(out_dir: Path) -> None:
     doc = _summary(out_dir, "coverage")
     assert set(doc) == {"meta", "method", "grid", "snr_db"}
     m, g = doc["method"], doc["grid"]
-    assert m["model"] == "fspl+knife-edge v1" and m["dem"] == "flat (no DEM)"
+    assert m["model"] == "fspl+deygout v2" and m["dem"] == "flat (no DEM)"
     assert (m["tx_height_m"], m["rx_height_m"], m["max_distance_km"]) == (10, 2, 30)
     roles = [n["role"] for n in _summary(out_dir, "topology")["nodes"] if n["location"]]
     assert m["transmitters"] == sum(r in ("repeater", "room") for r in roles) > 0

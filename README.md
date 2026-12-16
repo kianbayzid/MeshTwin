@@ -22,7 +22,7 @@ observer nodes ──MQTT──▶ Go ingester ──Parquet──▶ S3 (Seawee
 |---|---|
 | **Go** | `ingest/`: MQTT/replay/synthetic sources, packet decoder (fuzzed), Parquet writer, DDIL disk spool. `api/`: read-only REST API that also serves the console |
 | **Web** | `web/`: Vite + React + TypeScript console on MapLibre GL: 3D terrain, link inspector with terrain profile and Fresnel zone, node what-if, live ingest status. Works offline |
-| **Python** | `analytics/`: DuckDB over Parquet, probabilistic hop resolution, networkx resilience, FSPL + knife-edge terrain model on Copernicus GLO-30, placement search |
+| **Python** | `analytics/`: DuckDB over Parquet, probabilistic hop resolution, networkx resilience, FSPL + Deygout multi-ridge terrain model on Copernicus GLO-30, placement search |
 | **Kubernetes** | `deploy/helm/meshtwin`: ingester, API, SeaweedFS, CronJobs, Prometheus, Grafana, NetworkPolicy, restricted pod security on every pod |
 | **CI** | `.github/workflows/ci.yml`: gofmt, vet, race tests, golangci-lint, govulncheck, ruff, mypy --strict, pytest, web build + self-checks, Playwright smoke tests, helm lint, image builds, Trivy, Syft SBOMs, k3d smoke test |
 
@@ -55,7 +55,7 @@ Console development (`web/`, details in [docs/frontend.md](docs/frontend.md)): `
 256 values), so a hop is never treated as an identity. A forward-backward pass over each path, with a distance prior, gives
 every inferred link a confidence. On the 1-byte test fixture: link precision 0.994, every single point of failure found.
 
-**Predicted vs observed.** Free-space path loss plus knife-edge diffraction over a 30 m elevation model, compared with the SNR
+**Predicted vs observed.** Free-space path loss plus Deygout diffraction (up to three ridges) over a 30 m elevation model, compared with the SNR
 observers measured on the last hop. The map colours each link by how much better or worse it is than the model.
 
 **Resilience.** Removes each relay in turn and counts the node pairs that can no longer reach each other, relay-aware
@@ -103,7 +103,6 @@ Node locations are often people's homes. So:
 | [docs/benchmarks.md](docs/benchmarks.md) | every measured number, with how to reproduce it |
 | [docs/data-sources.md](docs/data-sources.md) | data sources, their terms, pinned images |
 | [docs/ai-workflow.md](docs/ai-workflow.md) | how the AI-assisted build is organised: lanes, an independent verifier, hooks |
-| [docs/interview-prep.md](docs/interview-prep.md) | the design decisions as questions, with short answers |
 
 ## Limits, honestly
 
