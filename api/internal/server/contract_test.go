@@ -149,9 +149,13 @@ func TestRealAnalyticsOutput(t *testing.T) {
 	h := New(store.Local{Root: "../../testdata"}, Embedded, time.Minute).Handler()
 	// coverage.json is added once the placement job writes it; until then it is 503 (not_ready) and unlisted.
 	// passes.json is a synthetic fixture (Satellite Phase B), served and listed like the rest.
-	summaries, coverageStatus := 8, 503
+	// observers.json was written by the real `meshtwin-analytics topology` CLI (Observer telemetry Phase B
+	// follow-up) from the SEA hash1 fixture plus 11 constructed observer_status rows: a measured floor, a
+	// clamped floor, a reboot, rx_errors_per_h null with busy_pct set, double offline, a never-advertised observer.
+	// Its generated_at (2026-12-15) is the newest file here, so updated_at proves observers does not count.
+	summaries, coverageStatus, updatedAt := 9, 503, "2026-11-09T07:01:31Z" // placement
 	if _, err := os.Stat("../../testdata/summaries/region=SEA/coverage.json"); err == nil {
-		summaries, coverageStatus = 9, 200
+		summaries, coverageStatus, updatedAt = 10, 200, "2026-11-12T19:21:49Z"
 	}
 	for _, tc := range []struct {
 		url    string
@@ -165,6 +169,7 @@ func TestRealAnalyticsOutput(t *testing.T) {
 		{"/api/v1/regions/SEA/links/surprising", 200},
 		{"/api/v1/regions/SEA/placement?top=3", 200},
 		{"/api/v1/regions/SEA/passes", 200},
+		{"/api/v1/regions/SEA/observers", 200},
 		{"/api/v1/regions/SEA/terrain.json", 200},
 		{"/api/v1/regions/SEA/terrain/8/40/89.png", 200},
 		{"/api/v1/regions/SEA/links/04080AC9/3491927B/profile", 200},
@@ -195,8 +200,29 @@ func TestRealAnalyticsOutput(t *testing.T) {
 	if err := json.Unmarshal(get(t, h, "/api/v1/regions").Body.Bytes(), &regions); err != nil || len(regions.Regions) != 1 {
 		t.Fatalf("regions: %v %+v", err, regions)
 	}
-	if r := regions.Regions[0]; r.Region != "SEA" || len(r.Summaries) != summaries || r.Nodes == nil {
-		t.Errorf("SEA = %+v", r)
+	if r := regions.Regions[0]; r.Region != "SEA" || len(r.Summaries) != summaries || r.Nodes == nil ||
+		!slices.Contains(r.Summaries, "observers") || r.UpdatedAt == nil || r.UpdatedAt.Format(time.RFC3339) != updatedAt {
+		t.Errorf("SEA = %+v (updated_at %v, want %s)", r, r.UpdatedAt, updatedAt)
+	}
+	// The observer with no rx_errors_per_h but busy_pct set is served as such, not dropped or zeroed.
+	var obs struct {
+		Observers []struct {
+			ID      string `json:"id"`
+			Channel *struct {
+				BusyPct      *float64 `json:"busy_pct"`
+				RxErrorsPerH *float64 `json:"rx_errors_per_h"`
+			} `json:"channel"`
+		} `json:"observers"`
+	}
+	if err := json.Unmarshal(get(t, h, "/api/v1/regions/SEA/observers").Body.Bytes(), &obs); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, o := range obs.Observers {
+		found = found || (o.ID == "133358BF" && o.Channel != nil && o.Channel.BusyPct != nil && o.Channel.RxErrorsPerH == nil)
+	}
+	if !found {
+		t.Errorf("observers: want 133358BF with busy_pct set and rx_errors_per_h null: %+v", obs.Observers)
 	}
 }
 

@@ -401,3 +401,22 @@ def test_status_newer_than_last_reception_is_included(
     assert doc["meta"]["window"] == want
     [e] = doc["observers"]  # only the older row is in this window
     assert e["last_seen"] == rfc3339(last_rx - H_US - (last_rx - H_US) % 60_000_000)
+
+
+def test_no_receptions_explicit_window_writes_only_observers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Same as above with --from/--to: observers.json alone, with exactly that window."""
+    root, out = tmp_path / "parquet", tmp_path / "out"
+    last = to_us(datetime(2026, 12, 14, 17, 58, 42, 500_000, tzinfo=UTC))
+    _write_status(root, "MCO", _status_cols([last - 3 * H_US, last]))
+    frm, to = "2026-12-14T12:00:00Z", "2026-12-14T16:00:00Z"
+    argv = ["topology", "--root", str(root), "--region", "MCO", "--out", str(out)]
+    assert cli.main([*argv, "--from", frm, "--to", to]) == 0
+    capsys.readouterr()
+    files = [p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()]
+    assert files == ["summaries/region=MCO/observers.json"]
+    doc = _read(out, "MCO", "observers")
+    assert doc["meta"]["window"] == {"from": frm, "to": to}
+    [e] = doc["observers"]  # only the older row is in the window
+    assert e["last_seen"] == "2026-12-14T14:58:00Z"

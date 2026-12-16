@@ -218,3 +218,37 @@ def test_no_receptions_is_not_a_failure(
     assert cli.main([cmd, "--root", str(root), "--region", "XXX", "--out", str(out)]) == 0
     assert not out.exists() and capsys.readouterr().out == ""
     assert "no receptions for region XXX yet: nothing written" in caplog.text
+
+
+@pytest.mark.parametrize("cmd", ["topology", "propagation", "placement"])
+@pytest.mark.parametrize("empty_root", [False, True], ids=["empty-region", "empty-root"])
+def test_explicit_window_on_empty_root_is_not_a_failure(
+    cmd: str,
+    empty_root: bool,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """--from/--to skips the default window's probe. A missing receptions table (empty root)
+    or a region with no receptions (HASH1 only has SEA) is still no data: exit 0, nothing
+    written, not a DuckDB "No files found" crash or an empty topology listing the region."""
+    out = tmp_path / "out"
+    root = tmp_path / "parquet" if empty_root else HASH1
+    if empty_root:
+        root.mkdir()
+    win = ["--from", "2026-12-14T00:00:00Z", "--to", "2026-12-15T00:00:00Z"]
+    assert cli.main([cmd, "--root", str(root), "--region", "XXX", "--out", str(out), *win]) == 0
+    assert not out.exists() and capsys.readouterr().out == ""
+    assert "no receptions for region XXX yet: nothing written" in caplog.text
+
+
+def test_explicit_window_other_io_errors_still_raise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def counts(*a: object) -> None:
+        raise duckdb.IOException("HTTP Error: 403 Forbidden")
+
+    monkeypatch.setattr(load, "counts", counts)
+    win = ["--from", "2026-12-14T00:00:00Z", "--to", "2026-12-15T00:00:00Z"]
+    with pytest.raises(duckdb.IOException, match="403"):
+        cli.main(["topology", "--root", str(tmp_path), "--out", str(tmp_path / "out"), *win])

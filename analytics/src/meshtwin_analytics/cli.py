@@ -632,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
         # reports health before it hears a packet, so observers.json is still written (no
         # receptions means no adverts either: every node unknown, no location).
         obs = _status_run(args, {}, None) if args.command == "topology" else None
-        if obs is None:
+        if obs is None or not obs.statuses:  # an explicit window can hold no status rows
             log.warning("no receptions for region %s yet: nothing written", args.region)
             return 0
         log.warning("no receptions for region %s yet: only observers written", args.region)

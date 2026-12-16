@@ -68,16 +68,21 @@ def max_rx_us(
             [region],
         ).fetchone()
     except duckdb.IOException as e:
-        # An empty root (fresh cluster before the first flush) has nothing to glob: no data,
-        # like an empty region. Any other IO error (S3, auth, permissions) still raises.
-        if not _no_files(e):
-            raise
-        # DuckDB says the same for a local root that is missing or a file: a typo or a missing
-        # mount must fail, not skip forever.
-        if not root.startswith("s3://") and not Path(root).is_dir():
-            raise FileNotFoundError(f"--root {root} is not an existing directory") from e
+        raise_unless_missing_table(e, root)
         return None
     return None if row is None or row[0] is None else int(row[0])
+
+
+def raise_unless_missing_table(e: duckdb.IOException, root: str) -> None:
+    """Return (the table has no files yet: no data) or raise. An empty root (fresh cluster
+    before the first flush) has nothing to glob, like an empty region. Any other IO error
+    (S3, auth, permissions) still raises."""
+    if not _no_files(e):
+        raise e
+    # DuckDB says the same for a local root that is missing or a file: a typo or a missing
+    # mount must fail, not skip forever.
+    if not root.startswith("s3://") and not Path(root).is_dir():
+        raise FileNotFoundError(f"--root {root} is not an existing directory") from e
 
 
 def _window_sql() -> str:

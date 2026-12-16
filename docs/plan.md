@@ -124,7 +124,7 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
      = `unknown`) and topology meta carries `data_sources` counts (`docs/api-contract.md`). `testdata/parquet` stays
      v1 (the compatibility case) until regenerated. UI half on `Frontend` (c0f8b72): the status strip shows "Data:
      Live / Replay / Synthetic / Mixed · N% live / Unknown (pre-v2 data)", from a pure `provenance()` with 9 script
-     cases. **Verifier and e2e still to run.**
+     cases. e2e covers it (`web/e2e/smoke.spec.ts`: the strip shows "Synthetic" on the fixture).
    - Live feed: pipeline works end to end (2026-12-01). USB radio (Orlando, `MCO`, stock US preset) →
      packet-capture → cluster broker → ingester. No MeshCore packet heard yet in 15+ min: needs another node in
      range (second board, repeater, or a better antenna spot). The radio can't capture its own adverts.
@@ -170,10 +170,13 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
      - Console (2026-12-16, verifier PASS, on `Frontend`): sidebar "Observers" across all regions, offline first;
        link inspector shows the floor a prediction used (`docs/frontend.md`). Numbers in `docs/benchmarks.md`,
        questions 34–36 in `docs/interview-prep.md`.
-     - Follow-ups: a real `observers.json` in `api/testdata` (go lane) to replace the e2e mock; duplicate 8-hex ids
-       (analytics + API); `--from/--to` with no `receptions` table (analytics); the observers poll has no
-       AbortSignal, so a slow old response can briefly replace a newer list (web). Real residuals need a second
-       MeshCore node in range.
+     - Decided (lead, 2026-12-16): duplicate 8-hex observer ids are an accepted risk, not handled: two keys in one
+       region collide with odds ~2⁻³² per pair, the same odds privacy rule 2 already accepts for node ids.
+     - Follow-ups done (2026-12-16, verifier PASS): real `observers.json` in `api/testdata` (analytics CLI output);
+       an explicit `--from/--to` with no receptions table, or none for the region, writes nothing (or only
+       `observers.json`) and exits 0 instead of crashing or writing an empty topology.
+     - Still open: the e2e test's observers mock → the real fixture, and an AbortSignal on the observers poll
+       (web, next on `Frontend`). Real residuals need a second MeshCore node in range.
 3. **City lookup.** Search a city in the console → its region code from a bundled airport list (no outside calls from
    the browser) → whether a feed carries that region → collection starts in the cluster (not from a public API button:
    the API stays read-only) → terrain fetched for the area → map once enough has been heard (hours, not instantly:

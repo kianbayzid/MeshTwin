@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+import duckdb
 import networkx as nx
 
 from . import load
@@ -153,7 +154,14 @@ def run_topology(
     timings: dict[str, float] = {}
     t0 = time.perf_counter()
     con = connect(root)
-    counts = load.counts(con, root, region, from_us, to_us)
+    try:
+        counts = load.counts(con, root, region, from_us, to_us)
+    except duckdb.IOException as e:
+        # An explicit --from/--to skips default_window, so the empty root shows up here.
+        load.raise_unless_missing_table(e, root)
+        raise NoReceptionsError(f"no receptions table under {root}") from e
+    if counts.receptions == 0:  # an explicit window can miss the region's data entirely
+        raise NoReceptionsError(f"no receptions for region {region} in the window")
     receptions = load.flood_receptions(con, root, region, from_us, to_us)
     adverts = load.latest_adverts(con, root, region, to_us - advert_lookback_us, to_us)
     statuses = load.observer_status(con, root, region, from_us, to_us)

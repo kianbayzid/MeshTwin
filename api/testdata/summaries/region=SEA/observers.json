@@ -1,0 +1,93 @@
+{
+  "meta": {
+    "schema_version": 1,
+    "region": "SEA",
+    "generated_at": "2026-12-15T02:17:44Z",
+    "window": {
+      "from": "2026-10-31T02:00:06Z",
+      "to": "2026-11-01T02:00:06Z"
+    },
+    "source": "topology-job"
+  },
+  "model_noise_floor_dbm": -120.0,
+  "observers": [
+    {
+      "id": "133358BF",
+      "role": "repeater",
+      "name": "SEA-RPT-07",
+      "location": {
+        "lat": 47.66,
+        "lon": -122.24,
+        "grid_deg": 0.01
+      },
+      "status": "online",
+      "last_seen": "2026-11-01T01:59:00Z",
+      "firmware_version": "v1.10",
+      "radio": null,
+      "client_version": null,
+      "battery_mv": null,
+      "uptime_s": 1000,
+      "reboots": 1,
+      "outages": 0,
+      "noise_floor": {
+        "median_dbm": -111.0,
+        "clamped": false,
+        "readings": 2
+      },
+      "channel": {
+        "busy_pct": 1.6,
+        "tx_duty_pct": 0.1,
+        "rx_errors_per_h": null,
+        "hours": 0.8
+      },
+      "error_flags": [
+        "cad_timeout",
+        "bit_3"
+      ]
+    },
+    {
+      "id": "3491927B",
+      "role": "repeater",
+      "name": "SEA-RPT-03",
+      "location": {
+        "lat": 47.59,
+        "lon": -122.09,
+        "grid_deg": 0.01
+      },
+      "status": "offline",
+      "last_seen": "2026-11-01T01:59:00Z",
+      "firmware_version": null,
+      "radio": null,
+      "client_version": null,
+      "battery_mv": 3900,
+      "uptime_s": null,
+      "reboots": 0,
+      "outages": 2,
+      "noise_floor": {
+        "median_dbm": -120.0,
+        "clamped": true,
+        "readings": 2
+      },
+      "channel": null,
+      "error_flags": null
+    },
+    {
+      "id": "CC333333",
+      "role": null,
+      "name": null,
+      "location": null,
+      "status": "offline",
+      "last_seen": "2026-11-01T00:00:00Z",
+      "firmware_version": null,
+      "radio": null,
+      "client_version": null,
+      "battery_mv": null,
+      "uptime_s": null,
+      "reboots": 0,
+      "outages": 0,
+      "noise_floor": null,
+      "channel": null,
+      "error_flags": null
+    }
+  ]
+}
