@@ -14,7 +14,7 @@ import pyarrow as pa
 from .aggregate import LinkEvidence, percentile
 from .geo import snap
 from .model import PLACEHOLDER_PREFIX, Node
-from .pipeline import TopologyRun
+from .pipeline import StatusRun, TopologyRun
 
 NAMED_ROLES = frozenset({"repeater", "room"})
 SOURCE = "topology-job"
@@ -38,7 +38,7 @@ def _public_node(n: Node) -> dict[str, Any]:
     }
 
 
-def meta(run: TopologyRun, source: str = SOURCE) -> dict[str, Any]:
+def meta(run: TopologyRun | StatusRun, source: str = SOURCE) -> dict[str, Any]:
     return {
         "schema_version": 1,
         "region": run.region,

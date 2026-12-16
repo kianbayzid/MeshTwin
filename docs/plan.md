@@ -162,6 +162,11 @@ Console phases 1–6 are recorded in `docs/frontend.md`.
        observers sharing an 8-hex prefix would get the same `id` (neither side checks); no API test pins
        `rx_errors_per_h: null` with `busy_pct` set. With the default radio the model floor is −120.0 dBm, the same
        as the firmware clamp, so `measured_clamped` changes nothing until the radio settings do.
+     - Fix (2026-12-16, verifier PASS): the topology job's window ended at the newest reception, so a region with an
+       observer but no packets yet (MCO) got no `observers.json`, and health lagged to the last packet. Now
+       `observers.json` has its own window ending at the newest status row, and is the only file written for a region
+       without receptions (`/regions` lists it with `updated_at: null`; the map ignores it). Every other output is
+       byte-identical to before. Old bug, not fixed: explicit `--from/--to` with no `receptions` table exits 1.
 3. **City lookup.** Search a city in the console → its region code from a bundled airport list (no outside calls from
    the browser) → whether a feed carries that region → collection starts in the cluster (not from a public API button:
    the API stays read-only) → terrain fetched for the area → map once enough has been heard (hours, not instantly:

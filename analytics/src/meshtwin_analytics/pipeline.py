@@ -85,7 +85,8 @@ class TopologyRun:
     cache_hits: int
     cache_misses: int
     timings_s: dict[str, float] = field(default_factory=dict)
-    # observer_status rows in the window per observer key (empty when the table is absent)
+    # observer_status rows in THIS window per observer key, for the residuals noise floor
+    # (empty when the table is absent). observers.json has its own window: StatusRun.
     statuses: dict[str, list[load.StatusRow]] = field(default_factory=dict)
 
     @property
@@ -103,12 +104,42 @@ def default_window(root: str, region: str, window_us: int) -> tuple[int, int]:
 
     Ending at the data (not at "now") makes the fixtures work and replays reproducible.
     """
-    con = connect(root)
-    last = load.max_rx_us(con, root, region)
+    last = load.max_rx_us(connect(root), root, region)
     if last is None:
         raise NoReceptionsError(f"no receptions for region {region} under {root}")
-    to = (last // 1_000_000 + 1) * 1_000_000
+    return _ending_at(last, window_us)
+
+
+def _ending_at(last_us: int, window_us: int) -> tuple[int, int]:
+    to = (last_us // 1_000_000 + 1) * 1_000_000
     return to - window_us, to
+
+
+def status_window(root: str, region: str, window_us: int) -> tuple[int, int] | None:
+    """Like default_window, but ending at the newest observer_status row (observers.json):
+    an observer reports health whether or not it hears packets. None with no status rows."""
+    last = load.max_rx_us(connect(root), root, region, "observer_status")
+    return None if last is None else _ending_at(last, window_us)
+
+
+@dataclass
+class StatusRun:
+    """What observers.json needs: its own window, the status rows in it, the node registry."""
+
+    region: str
+    from_us: int
+    to_us: int
+    generated_at: datetime
+    nodes: dict[str, Node]
+    statuses: dict[str, list[load.StatusRow]]
+
+
+def run_status(
+    root: str, region: str, from_us: int, to_us: int, nodes: dict[str, Node]
+) -> StatusRun:
+    statuses = load.observer_status(connect(root), root, region, from_us, to_us)
+    now = datetime.now(UTC).replace(microsecond=0)
+    return StatusRun(region, from_us, to_us, now, nodes, statuses)
 
 
 def run_topology(

@@ -15,18 +15,22 @@ from typing import Any
 
 import numpy as np
 
-from . import compare, coverage, placement, satellite, terrain_tiles
+from . import compare, coverage, observers, placement, satellite, terrain_tiles
 from .evaluate import evaluate, load_truth
 from .geo import EARTH_RADIUS_KM, GRID_DEG, snap
 from .load import to_us
+from .model import Node
 from .output import write_all, write_summaries
 from .pipeline import (
     DAY_US,
     DEFAULT_ADVERT_LOOKBACK_US,
     NoReceptionsError,
+    StatusRun,
     TopologyRun,
     default_window,
+    run_status,
     run_topology,
+    status_window,
 )
 from .propagation import FsplKnifeEdge, Radio, fspl_db
 from .storage import output_fs
@@ -593,6 +597,18 @@ def _run(args: argparse.Namespace) -> TopologyRun:
     return run_topology(args.root, args.region, frm, to, args.min_confidence, args.advert_lookback)
 
 
+def _status_run(
+    args: argparse.Namespace, nodes: dict[str, Node], fallback: tuple[int, int] | None
+) -> StatusRun | None:
+    """observers.json's window: --from/--to if given, else ending at the newest status row,
+    else (no status rows) `fallback`. None when there is no window at all."""
+    if args.frm is not None:
+        win: tuple[int, int] | None = (args.frm, args.to)
+    else:
+        win = status_window(args.root, args.region, args.window) or fallback
+    return None if win is None else run_status(args.root, args.region, *win, nodes)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "fetch-dem":
@@ -611,9 +627,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         run = _run(args)
     except NoReceptionsError:
-        # A fresh region is a normal state, not a failed job. Write nothing: an empty summary
-        # would make the API list the region and the console show an empty map.
-        log.warning("no receptions for region %s yet: nothing written", args.region)
+        # A fresh region is a normal state, not a failed job. Write no empty topology: it would
+        # make the API list the region and the console show an empty map. A live observer
+        # reports health before it hears a packet, so observers.json is still written (no
+        # receptions means no adverts either: every node unknown, no location).
+        obs = _status_run(args, {}, None) if args.command == "topology" else None
+        if obs is None:
+            log.warning("no receptions for region %s yet: nothing written", args.region)
+            return 0
+        log.warning("no receptions for region %s yet: only observers written", args.region)
+        doc = observers.observers_json(obs, Radio().noise_floor_dbm)
+        _print({"written": write_summaries(args.region, {"observers": doc}, args.out)})
         return 0
     report: dict[str, Any]
     if args.command == "propagation":
@@ -621,7 +645,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "placement":
         report = _placement(run, args.dem_dir, args.out)
     elif args.command == "topology":
-        paths = write_all(run, args.out)
+        obs = _status_run(args, run.nodes, (run.from_us, run.to_us))
+        assert obs is not None  # the fallback window always exists here
+        paths = write_all(run, obs, args.out)
         report = {
             "written": paths,
             "nodes": run.graph.number_of_nodes(),

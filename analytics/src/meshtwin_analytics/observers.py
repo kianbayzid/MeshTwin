@@ -16,7 +16,7 @@ from typing import Any
 from .geo import snap
 from .load import StatusRow
 from .model import Node
-from .pipeline import TopologyRun
+from .pipeline import StatusRun, TopologyRun
 from .summaries import NAMED_ROLES, meta, public_id, rfc3339
 
 # Firmware sentinels for noise_floor_dbm (schema.md): 0 = not calibrated yet, -120 = the clamp
@@ -185,7 +185,7 @@ def observer_entry(key: str, node: Node, rows: list[StatusRow]) -> dict[str, Any
     }
 
 
-def observers_json(run: TopologyRun, model_floor_dbm: float) -> dict[str, Any]:
+def observers_json(run: TopologyRun | StatusRun, model_floor_dbm: float) -> dict[str, Any]:
     entries = []
     for key in sorted(run.statuses):
         if not _ID.fullmatch(key):

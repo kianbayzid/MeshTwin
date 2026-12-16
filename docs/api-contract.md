@@ -328,9 +328,13 @@ Predicted satellite passes over the region's ground station (Satellite Phase B).
 
 ### `GET /api/v1/regions/{region}/observers`
 Observer health and channel load (Observer telemetry Phase B). Source: the topology job, from the
-`observer_status` table (`schema/schema.md`) over `meta.window`. Observers with no status rows are not listed; with none at all the job writes
-`"observers": []` (not a missing file, so an observer that went silent doesn't leave a stale document behind), and
-the console hides the panel. Rows whose `status` isn't `online`/`offline` are ignored, stats included.
+`observer_status` table (`schema/schema.md`) over `meta.window`. **Its window ends at the newest status row, not the
+newest reception** (same length as the topology window): an observer reports health whether or not it hears packets,
+and a region with status rows but no receptions yet (a fresh live observer) still gets this document. Such a region
+lists only `observers` (and `passes`, if it has a station), with `updated_at: null`. Observers with no status rows are not listed; with none at all the job writes
+`"observers": []` (window: the topology window) and the console hides the panel. An observer that stops reporting
+stays listed in its last state (usually the LWT `offline`) with its `last_seen`, which is what a health view should
+show: "offline since …", not a disappearance. Rows whose `status` isn't `online`/`offline` are ignored, stats included.
 ```json
 {
   "meta": {"schema_version": 1, "region": "MCO", "generated_at": "2026-12-14T18:00:00Z",

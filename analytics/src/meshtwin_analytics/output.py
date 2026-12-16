@@ -7,13 +7,14 @@ from typing import Any
 import pyarrow.parquet as pq
 
 from . import observers, summaries
-from .pipeline import TopologyRun
+from .pipeline import StatusRun, TopologyRun
 from .propagation import Radio
 from .storage import output_fs
 
 
-def write_all(run: TopologyRun, out_root: str) -> list[str]:
-    """Writes internal Parquet results and the API summaries. Returns the paths."""
+def write_all(run: TopologyRun, obs: StatusRun, out_root: str) -> list[str]:
+    """Writes internal Parquet results and the API summaries. Returns the paths.
+    obs: observers.json's own window (ending at the newest status row) and its rows."""
     fs, base = output_fs(out_root)
     end = datetime.fromtimestamp(run.to_us / 1_000_000, UTC)
     part = f"region={run.region}/date={end:%Y-%m-%d}/hour={end:%H}"
@@ -33,7 +34,7 @@ def write_all(run: TopologyRun, out_root: str) -> list[str]:
     docs = {
         "topology": summaries.topology_json(run),
         "resilience": summaries.resilience_json(run),
-        "observers": observers.observers_json(run, Radio().noise_floor_dbm),
+        "observers": observers.observers_json(obs, Radio().noise_floor_dbm),
     }
     return written + write_summaries(run.region, docs, out_root)
 

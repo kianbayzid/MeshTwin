@@ -5,6 +5,7 @@ Privacy is a hard rule (CLAUDE.md): if the privacy test fails, fix the code, nev
 
 import json
 import re
+import shutil
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,8 +15,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from meshtwin_analytics import compare, observers
-from meshtwin_analytics.load import StatusRow, observer_status, to_us
+from meshtwin_analytics import cli, compare, observers
+from meshtwin_analytics.load import StatusRow, max_rx_us, observer_status, to_us
 from meshtwin_analytics.model import Node
 from meshtwin_analytics.observers import (
     MEASURED,
@@ -35,6 +36,7 @@ from meshtwin_analytics.observers import (
 from meshtwin_analytics.pipeline import TopologyRun
 from meshtwin_analytics.propagation import FsplKnifeEdge, LinkPrediction, Radio, with_noise_floor
 from meshtwin_analytics.storage import connect
+from meshtwin_analytics.summaries import rfc3339
 from meshtwin_analytics.terrain import FlatTerrain
 
 from .conftest import HASH1, REPO
@@ -211,27 +213,41 @@ def test_missing_table_is_no_rows() -> None:
     assert observer_status(connect(str(HASH1)), str(HASH1), "SEA", 0, 2**62) == {}
 
 
-def test_load_dedups_and_orders(tmp_path: Path) -> None:
-    d = tmp_path / "observer_status" / "region=MCO" / "date=2026-12-14" / "hour=17"
-    d.mkdir(parents=True)
-    base = to_us(datetime(2026, 12, 14, 17, tzinfo=UTC))
+def _write_status(root: Path, region: str, cols: dict[str, Any]) -> None:
+    """One observer_status file; every schema.json column not in `cols` is null, so the file
+    has the real table's shape. The partition path only needs to exist (region is a column)."""
+    d = root / "observer_status" / f"region={region}" / "date=2026-12-14" / "hour=17"
+    d.mkdir(parents=True, exist_ok=True)
+    n = len(cols["rx_time"])
     ts = pa.timestamp("us", tz="UTC")
     table = pa.table(
-        {
-            "status_id": pa.array([b"a" * 16, b"a" * 16, b"b" * 16, b"c" * 16], pa.binary(16)),
-            "observer_id": ["aa11", "aa11", "aa11", "bb22"],
-            "region": ["MCO"] * 4,
-            # The retained replay repeats row "a" later; the earliest copy is kept.
-            "rx_time": pa.array([base + 10, base + 500, base + 20, base], ts),
-            "status": ["online", "online", "offline", "online"],
-            "noise_floor_dbm": pa.array([-112, -112, None, 0], pa.int16()),
+        cols
+        | {
+            "status_id": pa.array(cols["status_id"], pa.binary(16)),
+            "region": [region] * n,
+            "rx_time": pa.array(cols["rx_time"], ts),
         }
     )
-    # Every other schema.json column, null, so the file has the real table's shape.
     for c in SCHEMA["tables"]["observer_status"]:
         if c["name"] not in table.column_names:
-            table = table.append_column(c["name"], pa.array([None] * 4, ARROW_TYPES[c["type"]]))
-    pq.write_table(table, d / "part-0.parquet")
+            table = table.append_column(c["name"], pa.array([None] * n, ARROW_TYPES[c["type"]]))
+    pq.write_table(table, d / f"part-{len(list(d.iterdir()))}.parquet")
+
+
+def test_load_dedups_and_orders(tmp_path: Path) -> None:
+    base = to_us(datetime(2026, 12, 14, 17, tzinfo=UTC))
+    _write_status(
+        tmp_path,
+        "MCO",
+        {
+            "status_id": [b"a" * 16, b"a" * 16, b"b" * 16, b"c" * 16],
+            "observer_id": ["aa11", "aa11", "aa11", "bb22"],
+            # The retained replay repeats row "a" later; the earliest copy is kept.
+            "rx_time": [base + 10, base + 500, base + 20, base],
+            "status": ["online", "online", "offline", "online"],
+            "noise_floor_dbm": pa.array([-112, -112, None, 0], pa.int16()),
+        },
+    )
     root = str(tmp_path)
     got = observer_status(connect(root), root, "MCO", base, base + H_US)
     assert got == {
@@ -313,3 +329,75 @@ def test_observers_json_matches_contract(run_hash1: TopologyRun) -> None:
     }
     assert e["noise_floor"] == {"median_dbm": -112.0, "clamped": False, "readings": 3}
     assert observers.ERROR_BITS[1] in e["error_flags"]
+
+
+# --- the CLI: observers.json has its own window, ending at the newest status row ----------
+
+OBS_KEY = "AA11" + "0" * 60
+
+
+def _status_cols(times: list[int]) -> dict[str, Any]:
+    return {
+        "status_id": [i.to_bytes(16, "big") for i in range(len(times))],
+        "observer_id": [OBS_KEY.lower()] * len(times),
+        "rx_time": times,
+        "status": ["online"] * len(times),
+    }
+
+
+def _read(out: Path, region: str, name: str) -> dict[str, Any]:
+    p = out / "summaries" / f"region={region}" / f"{name}.json"
+    doc: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
+    return doc
+
+
+def test_no_receptions_writes_only_observers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A fresh live observer: status rows, no packet heard yet. Only observers.json, so the
+    region is not listed with an empty topology."""
+    root, out = tmp_path / "parquet", tmp_path / "out"
+    last = to_us(datetime(2026, 12, 14, 17, 58, 42, 500_000, tzinfo=UTC))
+    _write_status(root, "MCO", _status_cols([last - H_US, last]))
+    argv = ["topology", "--root", str(root), "--region", "MCO", "--out", str(out)]
+    assert cli.main(argv) == 0
+    capsys.readouterr()
+    files = [p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()]
+    assert files == ["summaries/region=MCO/observers.json"]
+    doc = _read(out, "MCO", "observers")
+    # Ends at the newest status row rounded up to the second; same length as topology's.
+    assert doc["meta"]["window"] == {"from": "2026-12-13T17:58:43Z", "to": "2026-12-14T17:58:43Z"}
+    [e] = doc["observers"]
+    assert (e["id"], e["status"], e["last_seen"]) == ("AA110000", "online", "2026-12-14T17:58:00Z")
+    assert (e["role"], e["location"]) == (None, None)
+    assert _conforms(doc | {"observers": []}, _contract_example("observers"), "observers") == []
+
+
+def test_status_newer_than_last_reception_is_included(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, out = tmp_path / "parquet", tmp_path / "out"
+    shutil.copytree(HASH1, root)
+    last_rx = max_rx_us(connect(str(root)), str(root), "SEA")
+    assert last_rx is not None
+    newest = last_rx + 3 * H_US  # past the topology window's end
+    _write_status(root, "SEA", _status_cols([last_rx - H_US, newest]))
+    assert cli.main(["topology", "--root", str(root), "--out", str(out)]) == 0
+    capsys.readouterr()
+    topo, doc = _read(out, "SEA", "topology"), _read(out, "SEA", "observers")
+    assert topo["meta"]["window"]["to"] == rfc3339((last_rx // 1_000_000 + 1) * 1_000_000)
+    assert doc["meta"]["window"]["to"] == rfc3339((newest // 1_000_000 + 1) * 1_000_000)
+    [e] = doc["observers"]
+    assert e["last_seen"] == rfc3339(newest - newest % 60_000_000)
+
+    # An explicit --from/--to sets both windows.
+    frm, to = rfc3339(last_rx - 2 * H_US), rfc3339(last_rx)
+    argv = ["topology", "--root", str(root), "--out", str(out), "--from", frm, "--to", to]
+    assert cli.main(argv) == 0
+    capsys.readouterr()
+    want = {"from": frm, "to": to}
+    assert _read(out, "SEA", "topology")["meta"]["window"] == want
+    doc = _read(out, "SEA", "observers")
+    assert doc["meta"]["window"] == want
+    [e] = doc["observers"]  # only the older row is in this window
+    assert e["last_seen"] == rfc3339(last_rx - H_US - (last_rx - H_US) % 60_000_000)

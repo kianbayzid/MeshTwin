@@ -57,11 +57,14 @@ def _no_files(e: duckdb.IOException) -> bool:
     return "No files found that match the pattern" in str(e)
 
 
-def max_rx_us(con: duckdb.DuckDBPyConnection, root: str, region: str) -> int | None:
-    """Latest reception time, or None if the region (or the whole root) has none yet."""
+def max_rx_us(
+    con: duckdb.DuckDBPyConnection, root: str, region: str, table: str = "receptions"
+) -> int | None:
+    """Latest rx_time in `table` (receptions, observer_status), or None if the region (or the
+    whole root) has none yet."""
     try:
         row = con.execute(
-            f"SELECT epoch_us(max(rx_time)) FROM {_src(root, 'receptions')} WHERE region = ?",
+            f"SELECT epoch_us(max(rx_time)) FROM {_src(root, table)} WHERE region = ?",
             [region],
         ).fetchone()
     except duckdb.IOException as e:
